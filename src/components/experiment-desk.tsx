@@ -1,0 +1,528 @@
+"use client"
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
+import { DATASET_CATALOG, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
+import type { EpisodeRow, SummaryRow, Tick } from "@/lib/engine/experiment"
+
+type Step = { id: number; kind: string; title: string; body: string }
+type Live = {
+  index: number
+  dataset: string
+  technique: string
+  taskId: string
+  prompt: string
+  steps: Step[]
+  grade?: { correct: boolean | null; answer: string | null; reference: string; status: string }
+}
+type Skipped = { dataset: string; technique: string; reason: string }
+type RunEvent =
+  | { type: "started"; planned: number; skipped: Skipped[] }
+  | { type: "episode_started"; index: number; dataset: string; technique: string; taskId: string; prompt: string }
+  | { type: "step"; index: number; step: Step }
+  | { type: "tick"; ticks: Tick[] }
+  | { type: "episode"; row: EpisodeRow }
+  | { type: "summary"; rows: SummaryRow[] }
+  | { type: "done"; heldBack: number }
+  | { type: "error"; message: string }
+
+const defaultParams = Object.fromEntries(
+  TECHNIQUE_CATALOG.map((technique) => [
+    technique.id,
+    Object.fromEntries(technique.params.map((field) => [field.key, field.default])),
+  ]),
+)
+
+export function ExperimentDesk() {
+  const [datasets, setDatasets] = useState<string[]>(["words"])
+  const [techniques, setTechniques] = useState<string[]>(["direct", "chain_of_thought", "self_consistency", "reflexion"])
+  const [params, setParams] = useState(defaultParams)
+  const [limit, setLimit] = useState(4)
+  const [seed, setSeed] = useState(7)
+  const [calls, setCalls] = useState(16)
+  const [curriculum, setCurriculum] = useState(false)
+  const [model, setModel] = useState<"demo" | "ollama" | "vllm">("demo")
+  const [modelName, setModelName] = useState("")
+  const [available, setAvailable] = useState({ demo: true, ollama: false, vllm: false })
+  const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
+  const [planned, setPlanned] = useState(0)
+  const [doneCount, setDoneCount] = useState(0)
+  const [skipped, setSkipped] = useState<Skipped[]>([])
+  const [heldBack, setHeldBack] = useState(0)
+  const [live, setLive] = useState<Live | null>(null)
+  const [summary, setSummary] = useState<SummaryRow[]>([])
+  const [ticks, setTicks] = useState<Tick[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const source = useRef<EventSource | null>(null)
+  const runId = useRef<string | null>(null)
+  const endRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    fetch("/api/catalog")
+      .then((response) => response.json())
+      .then((body: { models: { demo: boolean; ollama: boolean; vllm: boolean } }) => setAvailable(body.models))
+      .catch(() => setAvailable({ demo: true, ollama: false, vllm: false }))
+    return () => source.current?.close()
+  }, [])
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "nearest" })
+  }, [live?.steps.length, live?.grade?.status])
+
+  const running = phase === "running"
+  const episodeLabel = planned ? `${Math.min(doneCount + (running && live ? 1 : 0), planned)} / ${planned}` : "Not started"
+
+  function applyPreset(id: string) {
+    const preset = PRESETS.find((item) => item.id === id)
+    if (!preset || running) return
+    setDatasets([preset.dataset])
+    setTechniques(preset.techniques)
+  }
+
+  function toggleDataset(id: string) {
+    setDatasets((current) => {
+      if (current.includes(id)) return current.filter((item) => item !== id)
+      if (current.length >= 2) return [current[1], id]
+      return [...current, id]
+    })
+  }
+
+  function toggleTechnique(id: string) {
+    setTechniques((current) => {
+      if (current.includes(id)) return current.filter((item) => item !== id)
+      if (current.length >= 4) return [...current.slice(1), id]
+      return [...current, id]
+    })
+  }
+
+  async function run() {
+    setError(null)
+    setSummary([])
+    setTicks([])
+    setLive(null)
+    setSkipped([])
+    setDoneCount(0)
+    setHeldBack(0)
+    setPlanned(0)
+    setPhase("running")
+    const response = await fetch("/api/experiments", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        datasets: datasets.map((id) => ({ id, limit })),
+        techniques: techniques.map((id) => ({ id, params: params[id] })),
+        seed,
+        curriculum,
+        model,
+        modelName: modelName.trim() || undefined,
+        budget: { maxLlmCalls: calls, maxIterations: calls },
+      }),
+    })
+    const body = (await response.json()) as { id?: string; error?: string }
+    if (!response.ok || !body.id) {
+      setPhase("error")
+      setError(body.error ?? "The run did not start.")
+      return
+    }
+    runId.current = body.id
+    const events = new EventSource(`/api/experiments/${body.id}/stream`)
+    source.current = events
+    events.onmessage = (message) => {
+      const event = JSON.parse(message.data) as RunEvent
+      if (event.type === "started") {
+        setPlanned(event.planned)
+        setSkipped(event.skipped)
+      } else if (event.type === "episode_started") {
+        setLive({ ...event, steps: [] })
+      } else if (event.type === "step") {
+        setLive((current) => (current && current.index === event.index ? { ...current, steps: [...current.steps, event.step] } : current))
+      } else if (event.type === "tick") {
+        setTicks(event.ticks)
+      } else if (event.type === "episode") {
+        setDoneCount((count) => count + 1)
+        setLive((current) =>
+          current && current.index === event.row.index
+            ? {
+                ...current,
+                grade: {
+                  correct: event.row.correct,
+                  answer: event.row.answer,
+                  reference: event.row.reference,
+                  status: event.row.status,
+                },
+              }
+            : current,
+        )
+      } else if (event.type === "summary") {
+        setSummary(event.rows)
+      } else if (event.type === "done") {
+        setHeldBack(event.heldBack)
+        setPhase("done")
+        source.current = null
+        events.close()
+      } else if (event.type === "error") {
+        setError(event.message)
+        setPhase("error")
+        source.current = null
+        events.close()
+      }
+    }
+    events.onerror = () => {
+      if (source.current === events) {
+        setPhase((current) => (current === "running" ? "error" : current))
+        setError((current) => current ?? "The stream closed before the run finished.")
+        events.close()
+      }
+    }
+  }
+
+  async function cancel() {
+    if (!runId.current) return
+    await fetch(`/api/experiments/${runId.current}/cancel`, { method: "POST" })
+    source.current?.close()
+    setPhase("done")
+  }
+
+  return (
+    <main className="mx-auto flex min-h-full max-w-[1400px] flex-col gap-4 px-4 py-5 md:px-6">
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
+        <div>
+          <p className="font-mono text-[11px] tracking-[0.22em] text-[#8a5a32] uppercase">Experiment desk</p>
+          <h1 className="font-[family-name:var(--font-fraunces)] text-4xl leading-none text-[#1e3f5a]">REASON-CTRL</h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            Same questions, different procedures. The transcript grows with every model call, tool result, and search decision. Accuracy and token charts redraw when an episode is graded.
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="font-mono text-xs text-muted-foreground">Episode</p>
+          <p className="font-[family-name:var(--font-fraunces)] text-3xl text-[#c45c26]">{episodeLabel}</p>
+        </div>
+      </header>
+
+      <p className="rounded-md border border-[#e2c7a4] bg-[#f8ecdc] px-3 py-2 text-sm text-[#5c4030]">
+        Sample solver on bundled tasks. These scores show how the procedures differ. They are not published model accuracy. The grading reference is withheld from the solver and shown here only after the episode.
+      </p>
+
+      <div className="grid items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)_300px]">
+        <section className="flex max-h-none flex-col gap-4 overflow-hidden rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
+          <div>
+            <h2 className="font-medium">Presets</h2>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {PRESETS.map((preset) => (
+                <Button key={preset.id} type="button" variant="outline" size="sm" disabled={running} onClick={() => applyPreset(preset.id)}>
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-3">
+            <div>
+              <Label>Sample per dataset: {limit}</Label>
+              <Slider min={1} max={4} value={[limit]} disabled={running} onValueChange={(value) => setLimit(sliderValue(value, 1))} />
+            </div>
+            <div>
+              <Label>Call budget: {calls}</Label>
+              <Slider min={2} max={24} value={[calls]} disabled={running} onValueChange={(value) => setCalls(sliderValue(value, 2))} />
+            </div>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="seed">Seed</Label>
+              <Input id="seed" className="w-24" type="number" min={1} max={99999} value={seed} disabled={running} onChange={(event) => setSeed(Number(event.target.value))} />
+            </div>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>Hold harder items until the easy ones clear 50%</span>
+              <Switch checked={curriculum} disabled={running} onCheckedChange={(checked) => setCurriculum(checked)} />
+            </label>
+          </div>
+          <div className="space-y-2">
+            <Label>Solver</Label>
+            <div className="flex flex-col gap-1 text-sm">
+              <label className="flex items-center gap-2">
+                <input type="radio" name="model" checked={model === "demo"} onChange={() => setModel("demo")} disabled={running} />
+                Sample solver
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="model" checked={model === "ollama"} disabled={!available.ollama || running} onChange={() => setModel("ollama")} />
+                Ollama {available.ollama ? "" : "(not configured)"}
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="model" checked={model === "vllm"} disabled={!available.vllm || running} onChange={() => setModel("vllm")} />
+                vLLM {available.vllm ? "" : "(not configured)"}
+              </label>
+            </div>
+            {model !== "demo" ? (
+              <Input placeholder="Model name" value={modelName} disabled={running} onChange={(event) => setModelName(event.target.value)} />
+            ) : null}
+          </div>
+          <div className="flex gap-2">
+            <Button type="button" className="flex-1" disabled={running || datasets.length === 0 || techniques.length === 0} onClick={run}>
+              {running ? "Running" : "Run comparison"}
+            </Button>
+            {running ? (
+              <Button type="button" variant="outline" onClick={cancel}>
+                Stop
+              </Button>
+            ) : null}
+          </div>
+          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          {skipped.length > 0 ? (
+            <ul className="space-y-1 text-xs text-muted-foreground">
+              {skipped.map((item) => (
+                <li key={`${item.dataset}-${item.technique}`}>
+                  {item.technique} skipped on {item.dataset}: {item.reason}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {heldBack > 0 ? <p className="text-xs text-muted-foreground">{heldBack} harder items stayed locked.</p> : null}
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+            <fieldset className="space-y-2" disabled={running}>
+              <legend className="text-sm font-medium">Datasets</legend>
+              {DATASET_CATALOG.map((dataset) => (
+                <label key={dataset.id} className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1 accent-[#1e3f5a]"
+                    checked={datasets.includes(dataset.id)}
+                    onChange={() => toggleDataset(dataset.id)}
+                  />
+                  <span>
+                    <span className="font-medium">{dataset.label}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {dataset.blurb} {dataset.count} items.
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <fieldset className="space-y-2" disabled={running}>
+              <legend className="text-sm font-medium">Techniques</legend>
+              {TECHNIQUE_CATALOG.map((technique) => (
+                <TechniqueRow
+                  key={technique.id}
+                  technique={technique}
+                  checked={techniques.includes(technique.id)}
+                  disabled={running}
+                  params={params[technique.id] ?? {}}
+                  onToggle={() => toggleTechnique(technique.id)}
+                  onParam={(key, value) =>
+                    setParams((current) => ({ ...current, [technique.id]: { ...current[technique.id], [key]: value } }))
+                  }
+                />
+              ))}
+            </fieldset>
+          </div>
+        </section>
+
+        <section className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
+          <div className="mb-3 flex items-baseline justify-between gap-2">
+            <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Trace</h2>
+            {live ? (
+              <p className="font-mono text-xs text-muted-foreground">
+                {live.technique} · {live.dataset}
+              </p>
+            ) : null}
+          </div>
+          {!live ? (
+            <p className="text-sm text-muted-foreground">
+              Pick a preset and run. Each thought, calculator result, archive lookup, judge score, and search expansion lands here before the next one starts.
+            </p>
+          ) : (
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+              <p className="text-sm leading-relaxed">{live.prompt}</p>
+              <ol className="space-y-2 border-l border-[#e2c7a4] pl-3">
+                {live.steps.map((step) => (
+                  <li key={step.id} className="trace-step">
+                    <p className="font-mono text-[11px] tracking-wide text-[#8a5a32] uppercase">{step.title}</p>
+                    <p className={`text-sm whitespace-pre-wrap ${step.kind === "prune" ? "text-muted-foreground line-through" : ""}`}>{step.body}</p>
+                  </li>
+                ))}
+              </ol>
+              {live.grade ? <GradeStamp grade={live.grade} /> : running ? <p className="font-mono text-xs text-[#c45c26]">Waiting for the next step…</p> : null}
+              <div ref={endRef} />
+            </div>
+          )}
+        </section>
+
+        <Plots summary={summary} ticks={ticks} />
+      </div>
+    </main>
+  )
+}
+
+function TechniqueRow({
+  technique,
+  checked,
+  disabled,
+  params,
+  onToggle,
+  onParam,
+}: {
+  technique: TechniqueMeta
+  checked: boolean
+  disabled: boolean
+  params: Record<string, string | number>
+  onToggle: () => void
+  onParam: (key: string, value: string | number) => void
+}) {
+  return (
+    <div className="rounded-md border border-transparent px-1 py-1 has-checked:border-border has-checked:bg-[#f8ecdc]">
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1 accent-[#c45c26]" checked={checked} disabled={disabled} onChange={onToggle} />
+        <span>
+          <span className="font-medium">{technique.label}</span>
+          <span className="block text-xs text-muted-foreground">{technique.blurb}</span>
+        </span>
+      </label>
+      {checked && technique.params.length > 0 ? (
+        <div className="mt-2 ml-6 flex flex-wrap gap-2">
+          {technique.params.map((field) =>
+            field.kind === "select" ? (
+              <label key={field.key} className="text-xs">
+                {field.label}
+                <select
+                  className="mt-1 block rounded-md border border-border bg-background px-2 py-1"
+                  disabled={disabled}
+                  value={String(params[field.key] ?? field.default)}
+                  onChange={(event) => onParam(field.key, event.target.value)}
+                >
+                  {field.options?.map((option) => (
+                    <option key={option}>{option}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label key={field.key} className="text-xs">
+                {field.label}
+                <Input
+                  className="mt-1 w-20"
+                  type="number"
+                  disabled={disabled}
+                  min={field.min}
+                  max={field.max}
+                  value={Number(params[field.key] ?? field.default)}
+                  onChange={(event) => onParam(field.key, Number(event.target.value))}
+                />
+              </label>
+            ),
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function GradeStamp({ grade }: { grade: NonNullable<Live["grade"]> }) {
+  const tone = grade.correct ? "text-[#2f6b45]" : grade.correct === false ? "text-[#8f3a2a]" : "text-muted-foreground"
+  const label = grade.correct ? "Correct" : grade.correct === false ? "Incorrect" : "Ungraded"
+  return (
+    <div className="rounded-md bg-[#f8ecdc] px-3 py-2 text-sm" aria-live="polite">
+      <p className={`font-medium ${tone}`}>
+        {label} · {grade.status}
+      </p>
+      <p>Answer: {grade.answer ?? "—"}</p>
+      <p className="text-muted-foreground">Reference, not sent to the solver: {grade.reference}</p>
+    </div>
+  )
+}
+
+function Plots({ summary, ticks }: { summary: SummaryRow[]; ticks: Tick[] }) {
+  const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
+  const flash = useMemo(() => summary.reduce((sum, row) => sum + row.episodes, 0), [summary])
+  return (
+    <aside className="flex flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
+      <div>
+        <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Plots</h2>
+        <p className="text-xs text-muted-foreground">Bars ease to the new accuracy after each graded episode. Token totals move on every call.</p>
+      </div>
+      {summary.length === 0 && ticks.length === 0 ? (
+        <p className="rounded-md border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">
+          Accuracy, tokens, and outcome mix appear here once the first calculation returns.
+        </p>
+      ) : null}
+      <Chart title="Accuracy" note={flash ? `${flash} graded` : ""}>
+        {summary.map((row) => (
+          <Bar
+            key={`${row.dataset}-${row.technique}`}
+            label={`${row.techniqueLabel}`}
+            detail={`${row.dataset} · ${row.correct}/${row.episodes}`}
+            value={row.accuracy}
+            display={`${Math.round(row.accuracy * 100)}%`}
+            color="#c45c26"
+          />
+        ))}
+      </Chart>
+      <Chart title="Tokens so far">
+        {ticks.map((tick) => (
+          <Bar
+            key={tick.techniqueLabel}
+            label={tick.techniqueLabel}
+            detail={`${tick.calls} calls`}
+            value={tick.tokens / maxTokens}
+            display={String(tick.tokens)}
+            color="#1e3f5a"
+          />
+        ))}
+      </Chart>
+      <Chart title="Outcomes">
+        {summary.map((row) => (
+          <p key={`${row.dataset}-${row.technique}-status`} className="text-xs text-muted-foreground">
+            <span className="text-foreground">{row.techniqueLabel}</span> {formatStatuses(row.statuses)}
+          </p>
+        ))}
+      </Chart>
+    </aside>
+  )
+}
+
+function Chart({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+  return (
+    <div>
+      <div className="mb-2 flex items-baseline justify-between">
+        <h3 className="text-sm font-medium">{title}</h3>
+        {note ? <span className="font-mono text-[11px] text-[#c45c26]">{note}</span> : null}
+      </div>
+      <div className="space-y-2">{children}</div>
+    </div>
+  )
+}
+
+function Bar({
+  label,
+  detail,
+  value,
+  display,
+  color,
+}: {
+  label: string
+  detail: string
+  value: number
+  display: string
+  color: string
+}) {
+  return (
+    <div>
+      <div className="flex justify-between gap-2 text-xs">
+        <span>{label}</span>
+        <span className="font-mono">{display}</span>
+      </div>
+      <div className="mt-1 h-2 overflow-hidden rounded-full bg-[#e6dcc8]">
+        <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(2, Math.min(100, value * 100))}%`, background: color }} />
+      </div>
+      <p className="text-[11px] text-muted-foreground">{detail}</p>
+    </div>
+  )
+}
+
+function sliderValue(value: number | readonly number[], fallback: number) {
+  return typeof value === "number" ? value : (value[0] ?? fallback)
+}
+
+function formatStatuses(statuses: Record<string, number>) {
+  return Object.entries(statuses)
+    .map(([status, count]) => `${count} ${status.replaceAll("_", " ")}`)
+    .join(", ")
+}
