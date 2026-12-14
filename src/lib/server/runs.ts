@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { DEFAULT_BUDGET, type Budget } from "../engine/core"
 import { DATASET_CATALOG, TECHNIQUE_CATALOG } from "../engine/catalog"
-import { DemoModel, OllamaModel, VllmModel } from "../engine/demo-model"
+import { DemoModel, VllmModel } from "../engine/demo-model"
 import { runExperiment, type ExperimentConfig, type RunEvent, type TechniqueSelection } from "../engine/experiment"
 
 export type PublicRunEvent = RunEvent
@@ -29,14 +29,13 @@ export type RunRequest = {
   seed: number
   budget: Partial<Budget>
   curriculum: boolean
-  model: "demo" | "ollama" | "vllm"
+  model: "demo" | "vllm"
   modelName?: string
 }
 
 export function remoteAvailability() {
   return {
     demo: true,
-    ollama: Boolean(process.env.OLLAMA_BASE_URL),
     vllm: Boolean(process.env.VLLM_BASE_URL),
   }
 }
@@ -80,10 +79,9 @@ export function parseRunRequest(body: unknown): RunRequest {
   })
   const episodes = parsedDatasets.reduce((sum, dataset) => sum + dataset.limit, 0) * parsedTechniques.length
   if (episodes > MAX_EPISODES) throw new Error("That selection is above 32 episodes. Lower the sample or turn a technique off.")
-  const model = record.model === "ollama" || record.model === "vllm" ? record.model : "demo"
+  const model = record.model === "vllm" ? "vllm" : "demo"
   const availability = remoteAvailability()
-  if (model === "ollama" && !availability.ollama) throw new Error("Ollama is not configured. The sample solver is available.")
-  if (model === "vllm" && !availability.vllm) throw new Error("vLLM is not configured. The sample solver is available.")
+  if (model === "vllm" && !availability.vllm) throw new Error("Local vLLM is not configured. The sample solver is available.")
   const modelName = typeof record.modelName === "string" && /^[A-Za-z0-9_.:/-]{1,80}$/.test(record.modelName) ? record.modelName : undefined
   const seed = clamp(Number(record.seed ?? 7), 1, 99999)
   const budgetInput = record.budget && typeof record.budget === "object" ? (record.budget as Record<string, unknown>) : {}
@@ -112,9 +110,6 @@ function clamp(value: number, min: number, max: number) {
 }
 
 function modelFor(request: RunRequest) {
-  if (request.model === "ollama") {
-    return new OllamaModel(process.env.OLLAMA_BASE_URL!, request.modelName || process.env.OLLAMA_MODEL || "llama3.1:8b")
-  }
   if (request.model === "vllm") {
     return new VllmModel(
       process.env.VLLM_BASE_URL!,

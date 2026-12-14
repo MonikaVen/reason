@@ -233,36 +233,6 @@ function arbitrate(prompt: string) {
   return JSON.stringify({ answer: winner?.answer ?? strongAnswer(prompt) })
 }
 
-export class OllamaModel implements LanguageModel {
-  constructor(
-    private readonly baseUrl: string,
-    private readonly model: string,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
-  async generate(messages: { role: string; content: string }[], options: GenerateOptions): Promise<ModelResponse> {
-    const response = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, "")}/api/chat`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: this.model,
-        messages,
-        stream: false,
-        format: options.jsonMode ? "json" : undefined,
-        options: { temperature: options.temperature, num_predict: options.maxTokens, seed: options.seed ?? undefined },
-      }),
-      signal: AbortSignal.timeout(20000),
-    })
-    if (!response.ok) throw new Error("Ollama request failed")
-    const body = (await response.json()) as { message?: { content?: string }; prompt_eval_count?: number; eval_count?: number }
-    return {
-      text: body.message?.content ?? "",
-      inputTokens: body.prompt_eval_count ?? null,
-      outputTokens: body.eval_count ?? null,
-      finishReason: "stop",
-    }
-  }
-}
-
 export class VllmModel implements LanguageModel {
   constructor(
     private readonly baseUrl: string,

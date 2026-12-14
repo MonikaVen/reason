@@ -45,9 +45,9 @@ export function ExperimentDesk() {
   const [seed, setSeed] = useState(7)
   const [calls, setCalls] = useState(16)
   const [curriculum, setCurriculum] = useState(false)
-  const [model, setModel] = useState<"demo" | "ollama" | "vllm">("demo")
+  const [model, setModel] = useState<"demo" | "vllm">("demo")
   const [modelName, setModelName] = useState("")
-  const [available, setAvailable] = useState({ demo: true, ollama: false, vllm: false })
+  const [available, setAvailable] = useState({ demo: true, vllm: false })
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
   const [planned, setPlanned] = useState(0)
   const [doneCount, setDoneCount] = useState(0)
@@ -64,8 +64,11 @@ export function ExperimentDesk() {
   useEffect(() => {
     fetch("/api/catalog")
       .then((response) => response.json())
-      .then((body: { models: { demo: boolean; ollama: boolean; vllm: boolean } }) => setAvailable(body.models))
-      .catch(() => setAvailable({ demo: true, ollama: false, vllm: false }))
+      .then((body: { models: { demo: boolean; vllm: boolean } }) => {
+        setAvailable(body.models)
+        if (body.models.vllm) setModel((current) => (current === "demo" ? "vllm" : current))
+      })
+      .catch(() => setAvailable({ demo: true, vllm: false }))
     return () => source.current?.close()
   }, [])
 
@@ -204,7 +207,9 @@ export function ExperimentDesk() {
       </header>
 
       <p className="rounded-md border border-[#e2c7a4] bg-[#f8ecdc] px-3 py-2 text-sm text-[#5c4030]">
-        Sample solver on bundled tasks. These scores show how the procedures differ. They are not published model accuracy. The grading reference is withheld from the solver and shown here only after the episode.
+        {model === "vllm"
+          ? "Local vLLM on this machine. Scores are that server’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode."
+          : "Sample solver on bundled tasks. These scores show how the procedures differ. They are not published model accuracy. The grading reference is withheld from the solver and shown here only after the episode."}
       </p>
 
       <div className="grid items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)_300px]">
@@ -245,15 +250,14 @@ export function ExperimentDesk() {
                 Sample solver
               </label>
               <label className="flex items-center gap-2">
-                <input type="radio" name="model" checked={model === "ollama"} disabled={!available.ollama || running} onChange={() => setModel("ollama")} />
-                Ollama {available.ollama ? "" : "(not configured)"}
-              </label>
-              <label className="flex items-center gap-2">
                 <input type="radio" name="model" checked={model === "vllm"} disabled={!available.vllm || running} onChange={() => setModel("vllm")} />
-                vLLM {available.vllm ? "" : "(not configured)"}
+                Local vLLM {available.vllm ? "" : "(not configured)"}
               </label>
             </div>
-            {model !== "demo" ? (
+            {available.vllm ? null : (
+              <p className="text-xs text-muted-foreground">Start the server with npm run vllm, then set VLLM_BASE_URL to http://127.0.0.1:8000/v1.</p>
+            )}
+            {model === "vllm" ? (
               <Input placeholder="Model name" value={modelName} disabled={running} onChange={(event) => setModelName(event.target.value)} />
             ) : null}
           </div>

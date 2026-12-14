@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { executeEpisode, snapshot, restore, type Budget } from "./core"
 import { assertBundledAnswers, DATASETS } from "./datasets"
-import { DemoModel, OllamaModel, ScriptedModel, VllmModel } from "./demo-model"
+import { DemoModel, ScriptedModel, VllmModel } from "./demo-model"
 import { runExperiment, summarize } from "./experiment"
 import { expressionHits24, gradeExample } from "./grade"
 import { evalExpr, Frac } from "./math"
@@ -371,21 +371,23 @@ describe("sample solver and experiment stream", () => {
 })
 
 describe("remote adapters", () => {
-  it("posts to the configured Ollama and vLLM urls", async () => {
-    const calls: string[] = []
+  it("posts chat completions to the local vLLM server", async () => {
+    const calls: { url: string; authorization: string | null; model: string }[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
-      calls.push(String(input))
-      const url = String(input)
-      if (url.endsWith("/api/chat")) {
-        return new Response(JSON.stringify({ message: { content: "4" }, prompt_eval_count: 3, eval_count: 1 }), { status: 200 })
-      }
+      const body = JSON.parse(String(init?.body)) as { model: string }
+      const headers = new Headers(init?.headers)
+      calls.push({ url: String(input), authorization: headers.get("authorization"), model: body.model })
       return new Response(JSON.stringify({ choices: [{ message: { content: "4" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 })
     }
-    const ollama = new OllamaModel("http://models.internal:11434", "llama", fetchImpl)
-    const vllm = new VllmModel("http://models.internal:8000/v1", "qwen", "secret-token", fetchImpl)
-    await ollama.generate([{ role: "user", content: "hi" }], { maxTokens: 8, temperature: 0, seed: 1, jsonMode: false })
+    const vllm = new VllmModel("http://127.0.0.1:8000/v1", "Qwen/Qwen2.5-7B-Instruct", "secret-token", fetchImpl)
     await vllm.generate([{ role: "user", content: "hi" }], { maxTokens: 8, temperature: 0, seed: 1, jsonMode: true })
-    assert.deepEqual(calls, ["http://models.internal:11434/api/chat", "http://models.internal:8000/v1/chat/completions"])
+    assert.deepEqual(calls, [
+      {
+        url: "http://127.0.0.1:8000/v1/chat/completions",
+        authorization: "Bearer secret-token",
+        model: "Qwen/Qwen2.5-7B-Instruct",
+      },
+    ])
   })
 })
 

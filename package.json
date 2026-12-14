@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 3847",
     "lint": "eslint",
-    "test": "tsx --test src/lib/engine/engine.test.ts"
+    "test": "tsx --test src/lib/engine/engine.test.ts",
+    "vllm": "bash scripts/start-vllm.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

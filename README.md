@@ -18,14 +18,30 @@ Open the local dev server, pick a preset (Arithmetic, Search, Tools, Belief, or 
 
 Direct answer, chain-of-thought (single and iterative), tree of thoughts (beam, BFS, DFS), self-consistency, ReAct, reflexion, verification, plan-and-execute, debate, hypothesis trees, Bayesian updating, A*, Monte Carlo tree search, hierarchical task networks, replanning, memory retrieval, tabular Q-learning, and a chain-of-thought-then-verify pipeline.
 
-Gold labels stay off the task. Search, planning, belief updates, and Q-learning run as algorithms. Text procedures call the shared model interface. Ollama and vLLM adapters are included.
+Gold labels stay off the task. Search, planning, belief updates, and Q-learning run as algorithms. Text procedures call the shared model interface.
 
-## Optional model servers
+## Local vLLM
 
-The hosted desk uses the sample solver. To point a local server at Ollama or vLLM, set the endpoint in the environment before `npm run dev`. The browser cannot choose the URL.
+Models run on this machine through vLLM. The sample solver stays available when that server is not running.
 
-- `OLLAMA_BASE_URL` (optional `OLLAMA_MODEL`)
-- `VLLM_BASE_URL` (optional `VLLM_MODEL`, `VLLM_API_KEY`)
+```bash
+npm run vllm
+```
+
+That serves `Qwen/Qwen2.5-7B-Instruct` on `http://127.0.0.1:8000/v1` and refuses any other host. In another terminal:
+
+```bash
+VLLM_BASE_URL=http://127.0.0.1:8000/v1 npm run dev
+```
+
+Optional environment variables, shared by the script and the desk:
+
+- `VLLM_MODEL` (default `Qwen/Qwen2.5-7B-Instruct`)
+- `VLLM_PORT` (default `8000`)
+- `VLLM_API_KEY` when the server should require a bearer token
+- `VLLM_BASE_URL` for the desk, including the `/v1` suffix
+
+The browser cannot choose the URL. Install vLLM on the GPU machine with `pip install vllm` before the first start. Extra server flags go after the npm script, for example `npm run vllm -- --dtype float16`.
 
 ## Bundled tasks
 
