@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "reason-ctrl"
+version = "0.1.0"
+description = "Modular research framework for LLM reasoning experiments"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27,<1", "PyYAML>=6,<7"]
+[project.optional-dependencies]
+data = ["datasets>=3,<5", "huggingface-hub>=0.27,<2"]
+math = ["math-verify[antlr4_13_2]>=0.7,<1"]
+plots = ["matplotlib>=3.8,<4"]
+dev = ["pytest>=8,<10"]
+[project.scripts]
+reason-ctrl = "reason_ctrl.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

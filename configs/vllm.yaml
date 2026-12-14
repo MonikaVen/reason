@@ -1,0 +1,35 @@
+models:
+  - name: qwen_7b
+    backend: vllm
+    model: Qwen/Qwen2.5-7B-Instruct
+    base_url: http://localhost:8000/v1
+sample_seed: 42
+seeds: [42]
+datasets:
+  - name: gsm8k
+    split: test
+    limit: 20
+  - name: math500
+    split: test
+    limit: 20
+  - name: proofwriter
+    split: test
+    limit: 20
+    config: {world: OWA, depth: 5}
+techniques:
+  - name: direct
+  - name: chain_of_thought
+    label: cot_single
+    config: {mode: single, max_tokens: 1024}
+  - name: chain_of_thought
+    label: cot_iterative
+    config: {mode: iterative, max_steps: 5, max_tokens: 512}
+  - name: tree_of_thought
+    config: {strategy: beam, branching_factor: 3, beam_width: 2, max_depth: 3, max_expansions: 7}
+budgets:
+  - name: standard
+    max_total_tokens: 65536
+    max_output_tokens: 8192
+    max_llm_calls: 32
+    max_iterations: 32
+    max_seconds: 300
