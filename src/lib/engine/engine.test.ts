@@ -379,12 +379,12 @@ describe("remote adapters", () => {
       calls.push({ url: String(input), authorization: headers.get("authorization"), model: body.model })
       return new Response(JSON.stringify({ choices: [{ message: { content: "4" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 })
     }
-    const vllm = new VllmModel("http://127.0.0.1:8000/v1", "Qwen/Qwen2.5-7B-Instruct", "secret-token", fetchImpl)
+    const vllm = new VllmModel("http://127.0.0.1:8000/v1", "Qwen/Qwen2.5-7B-Instruct", fetchImpl)
     await vllm.generate([{ role: "user", content: "hi" }], { maxTokens: 8, temperature: 0, seed: 1, jsonMode: true })
     assert.deepEqual(calls, [
       {
         url: "http://127.0.0.1:8000/v1/chat/completions",
-        authorization: "Bearer secret-token",
+        authorization: null,
         model: "Qwen/Qwen2.5-7B-Instruct",
       },
     ])

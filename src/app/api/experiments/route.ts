@@ -12,7 +12,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Configuration must be JSON." }, { status: 400 })
   }
   try {
-    const id = startRun(parseRunRequest(body))
+    const id = await startRun(parseRunRequest(body))
     return Response.json({ id })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not start the run."

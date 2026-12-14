@@ -12,36 +12,28 @@ npm test
 npm run dev
 ```
 
-Open the local dev server, pick a preset (Arithmetic, Search, Tools, Belief, or Planning), and press **Run comparison**.
+Open the local dev server, pick a preset (Arithmetic, Search, Tools, Belief, or Planning), and press **Run comparison**. Without vLLM, the sample solver runs the comparison.
+
+## Local models
+
+`npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. When a model is ready, choose **Local vLLM** in the desk and run a comparison. Press Enter in the startup terminal to unload it and load the next model.
+
+```bash
+# models.txt — one id per line
+# Qwen/Qwen2.5-7B-Instruct
+
+npm run startup
+```
+
+You can also pass the selection on the command line: `npm run startup -- Qwen/Qwen2.5-7B-Instruct Qwen/Qwen2.5-1.5B-Instruct`.
+
+Install vLLM on this machine with `pip install vllm` before the first start. The script does not take an API key, a remote host, or a model URL.
 
 ## Procedures
 
 Direct answer, chain-of-thought (single and iterative), tree of thoughts (beam, BFS, DFS), self-consistency, ReAct, reflexion, verification, plan-and-execute, debate, hypothesis trees, Bayesian updating, A*, Monte Carlo tree search, hierarchical task networks, replanning, memory retrieval, tabular Q-learning, and a chain-of-thought-then-verify pipeline.
 
 Gold labels stay off the task. Search, planning, belief updates, and Q-learning run as algorithms. Text procedures call the shared model interface.
-
-## Local vLLM
-
-Models run on this machine through vLLM. The sample solver stays available when that server is not running.
-
-```bash
-npm run vllm
-```
-
-That serves `Qwen/Qwen2.5-7B-Instruct` on `http://127.0.0.1:8000/v1` and refuses any other host. In another terminal:
-
-```bash
-VLLM_BASE_URL=http://127.0.0.1:8000/v1 npm run dev
-```
-
-Optional environment variables, shared by the script and the desk:
-
-- `VLLM_MODEL` (default `Qwen/Qwen2.5-7B-Instruct`)
-- `VLLM_PORT` (default `8000`)
-- `VLLM_API_KEY` when the server should require a bearer token
-- `VLLM_BASE_URL` for the desk, including the `/v1` suffix
-
-The browser cannot choose the URL. Install vLLM on the GPU machine with `pip install vllm` before the first start. Extra server flags go after the npm script, for example `npm run vllm -- --dtype float16`.
 
 ## Bundled tasks
 

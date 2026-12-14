@@ -237,15 +237,12 @@ export class VllmModel implements LanguageModel {
   constructor(
     private readonly baseUrl: string,
     private readonly model: string,
-    private readonly apiKey: string | undefined,
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
   async generate(messages: { role: string; content: string }[], options: GenerateOptions): Promise<ModelResponse> {
-    const headers: Record<string, string> = { "content-type": "application/json" }
-    if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`
     const response = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
-      headers,
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: this.model,
         messages,
@@ -255,7 +252,7 @@ export class VllmModel implements LanguageModel {
         stream: false,
         response_format: options.jsonMode ? { type: "json_object" } : undefined,
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(120000),
     })
     if (!response.ok) throw new Error("vLLM request failed")
     const body = (await response.json()) as {

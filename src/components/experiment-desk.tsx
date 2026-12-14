@@ -46,8 +46,7 @@ export function ExperimentDesk() {
   const [calls, setCalls] = useState(16)
   const [curriculum, setCurriculum] = useState(false)
   const [model, setModel] = useState<"demo" | "vllm">("demo")
-  const [modelName, setModelName] = useState("")
-  const [available, setAvailable] = useState({ demo: true, vllm: false })
+  const [available, setAvailable] = useState({ demo: true, vllm: false, servedModel: null as string | null })
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
   const [planned, setPlanned] = useState(0)
   const [doneCount, setDoneCount] = useState(0)
@@ -61,15 +60,35 @@ export function ExperimentDesk() {
   const runId = useRef<string | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
 
+  const sawVllm = useRef(false)
+
   useEffect(() => {
-    fetch("/api/catalog")
-      .then((response) => response.json())
-      .then((body: { models: { demo: boolean; vllm: boolean } }) => {
+    let cancelled = false
+    async function loadCatalog() {
+      try {
+        const response = await fetch("/api/catalog")
+        const body = (await response.json()) as { models: { demo: boolean; vllm: boolean; servedModel: string | null } }
+        if (cancelled) return
         setAvailable(body.models)
-        if (body.models.vllm) setModel((current) => (current === "demo" ? "vllm" : current))
-      })
-      .catch(() => setAvailable({ demo: true, vllm: false }))
-    return () => source.current?.close()
+        if (!body.models.vllm) {
+          setModel("demo")
+          return
+        }
+        if (!sawVllm.current) {
+          sawVllm.current = true
+          setModel("vllm")
+        }
+      } catch {
+        if (!cancelled) setAvailable({ demo: true, vllm: false, servedModel: null })
+      }
+    }
+    void loadCatalog()
+    const timer = window.setInterval(() => void loadCatalog(), 4000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      source.current?.close()
+    }
   }, [])
 
   useEffect(() => {
@@ -121,7 +140,6 @@ export function ExperimentDesk() {
         seed,
         curriculum,
         model,
-        modelName: modelName.trim() || undefined,
         budget: { maxLlmCalls: calls, maxIterations: calls },
       }),
     })
@@ -208,7 +226,7 @@ export function ExperimentDesk() {
 
       <p className="rounded-md border border-[#e2c7a4] bg-[#f8ecdc] px-3 py-2 text-sm text-[#5c4030]">
         {model === "vllm"
-          ? "Local vLLM on this machine. Scores are that server’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode."
+          ? `Local vLLM is serving ${available.servedModel ?? "the current model"}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`
           : "Sample solver on bundled tasks. These scores show how the procedures differ. They are not published model accuracy. The grading reference is withheld from the solver and shown here only after the episode."}
       </p>
 
@@ -249,17 +267,18 @@ export function ExperimentDesk() {
                 <input type="radio" name="model" checked={model === "demo"} onChange={() => setModel("demo")} disabled={running} />
                 Sample solver
               </label>
-              <label className="flex items-center gap-2">
-                <input type="radio" name="model" checked={model === "vllm"} disabled={!available.vllm || running} onChange={() => setModel("vllm")} />
-                Local vLLM {available.vllm ? "" : "(not configured)"}
+              <label className="flex items-start gap-2">
+                <input type="radio" name="model" className="mt-1" checked={model === "vllm"} disabled={!available.vllm || running} onChange={() => setModel("vllm")} />
+                <span>
+                  Local vLLM
+                  <span className="block text-xs text-muted-foreground">
+                    {available.vllm
+                      ? available.servedModel
+                      : "Not running. List models in models.txt, then npm run startup. They load one at a time on this machine."}
+                  </span>
+                </span>
               </label>
             </div>
-            {available.vllm ? null : (
-              <p className="text-xs text-muted-foreground">Start the server with npm run vllm, then set VLLM_BASE_URL to http://127.0.0.1:8000/v1.</p>
-            )}
-            {model === "vllm" ? (
-              <Input placeholder="Model name" value={modelName} disabled={running} onChange={(event) => setModelName(event.target.value)} />
-            ) : null}
           </div>
           <div className="flex gap-2">
             <Button type="button" className="flex-1" disabled={running || datasets.length === 0 || techniques.length === 0} onClick={run}>

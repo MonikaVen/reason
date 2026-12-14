@@ -30,21 +30,27 @@ export type RunRequest = {
   budget: Partial<Budget>
   curriculum: boolean
   model: "demo" | "vllm"
-  modelName?: string
 }
 
-export function remoteAvailability() {
-  return {
-    demo: true,
-    vllm: Boolean(process.env.VLLM_BASE_URL),
+export const LOCAL_VLLM_URL = "http://127.0.0.1:8000/v1"
+
+export async function localVllmStatus(): Promise<{ up: boolean; model: string | null }> {
+  try {
+    const response = await fetch(`${LOCAL_VLLM_URL}/models`, { signal: AbortSignal.timeout(800) })
+    if (!response.ok) return { up: false, model: null }
+    const body = (await response.json()) as { data?: { id?: string }[] }
+    const model = body.data?.find((item) => typeof item.id === "string" && item.id.length > 0)?.id ?? null
+    return { up: model !== null, model }
+  } catch {
+    return { up: false, model: null }
   }
 }
 
 export function parseRunRequest(body: unknown): RunRequest {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected a configuration object.")
   const record = body as Record<string, unknown>
-  if ("baseUrl" in record || "url" in record || "apiKey" in record) {
-    throw new Error("Model endpoints are configured on the server.")
+  if ("baseUrl" in record || "url" in record || "apiKey" in record || "modelName" in record || "host" in record) {
+    throw new Error("Models run on the local vLLM server only.")
   }
   const datasets = Array.isArray(record.datasets) ? record.datasets : []
   const techniques = Array.isArray(record.techniques) ? record.techniques : []
@@ -80,9 +86,6 @@ export function parseRunRequest(body: unknown): RunRequest {
   const episodes = parsedDatasets.reduce((sum, dataset) => sum + dataset.limit, 0) * parsedTechniques.length
   if (episodes > MAX_EPISODES) throw new Error("That selection is above 32 episodes. Lower the sample or turn a technique off.")
   const model = record.model === "vllm" ? "vllm" : "demo"
-  const availability = remoteAvailability()
-  if (model === "vllm" && !availability.vllm) throw new Error("Local vLLM is not configured. The sample solver is available.")
-  const modelName = typeof record.modelName === "string" && /^[A-Za-z0-9_.:/-]{1,80}$/.test(record.modelName) ? record.modelName : undefined
   const seed = clamp(Number(record.seed ?? 7), 1, 99999)
   const budgetInput = record.budget && typeof record.budget === "object" ? (record.budget as Record<string, unknown>) : {}
   const budget: Partial<Budget> = {
@@ -91,7 +94,7 @@ export function parseRunRequest(body: unknown): RunRequest {
     maxIterations: clamp(Number(budgetInput.maxIterations ?? DEFAULT_BUDGET.maxIterations), 1, 24),
     maxTotalTokens: clamp(Number(budgetInput.maxTotalTokens ?? DEFAULT_BUDGET.maxTotalTokens), 200, 20000),
     maxOutputTokens: clamp(Number(budgetInput.maxOutputTokens ?? DEFAULT_BUDGET.maxOutputTokens), 100, 4000),
-    maxSeconds: 25,
+    maxSeconds: model === "vllm" ? 300 : 25,
   }
   return {
     datasets: parsedDatasets,
@@ -100,7 +103,6 @@ export function parseRunRequest(body: unknown): RunRequest {
     budget,
     curriculum: record.curriculum === true,
     model,
-    modelName,
   }
 }
 
@@ -109,18 +111,11 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
-function modelFor(request: RunRequest) {
-  if (request.model === "vllm") {
-    return new VllmModel(
-      process.env.VLLM_BASE_URL!,
-      request.modelName || process.env.VLLM_MODEL || "Qwen/Qwen2.5-7B-Instruct",
-      process.env.VLLM_API_KEY,
-    )
+export async function startRun(request: RunRequest) {
+  const servedModel = request.model === "vllm" ? (await localVllmStatus()).model : null
+  if (request.model === "vllm" && !servedModel) {
+    throw new Error("Local vLLM is not running. Select models in models.txt and run npm run startup.")
   }
-  return new DemoModel()
-}
-
-export function startRun(request: RunRequest) {
   prune()
   if ([...runs.values()].filter((run) => run.status === "running").length >= 2) {
     throw new Error("Two runs are already in progress.")
@@ -148,7 +143,8 @@ export function startRun(request: RunRequest) {
   }
   void (async () => {
     try {
-      for await (const event of runExperiment(config, modelFor(request), () => stopped)) {
+      const languageModel = servedModel ? new VllmModel(LOCAL_VLLM_URL, servedModel) : new DemoModel()
+      for await (const event of runExperiment(config, languageModel, () => stopped)) {
         publish(record, event)
         if (event.type === "error") record.status = "error"
         if (event.type === "done") record.status = "done"

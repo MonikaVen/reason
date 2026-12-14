@@ -1,0 +1,4 @@
+# Local models, one id per line. Blank lines and comments are skipped.
+# npm run startup loads them on this machine, one after another.
+# Qwen/Qwen2.5-7B-Instruct
+# Qwen/Qwen2.5-1.5B-Instruct
