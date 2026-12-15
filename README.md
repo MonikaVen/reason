@@ -2,7 +2,7 @@
 
 This repository has two parts: a Python research library and an experiment desk.
 
-The library runs Direct Answer, Chain-of-Thought, and Tree-of-Thoughts against GSM8K, MATH-500, and ProofWriter. The desk configures a comparison, shows each reasoning step, and updates the plots after every graded episode. The desk uses bundled tasks and a sample solver when no local model is loaded. Those sample scores show how the procedures differ. They are not published model accuracy.
+The library runs Direct Answer, Chain-of-Thought, and Tree-of-Thoughts against GSM8K, MATH-500, and ProofWriter. The desk configures a comparison, shows each reasoning step, and updates the plots after every graded episode. Comparisons run on a Hugging Face model or on local vLLM. Gold labels stay off the solver.
 
 ## Experiment desk
 
@@ -12,7 +12,9 @@ npm test
 npm run dev
 ```
 
-Open the local dev server, pick a preset (Arithmetic, Search, Tools, Belief, or Planning), and press **Run comparison**. Without vLLM, the sample solver runs the comparison.
+Open the local dev server, pick a preset (Arithmetic, Search, Tools, Belief, or Planning), choose a Hugging Face model, and press **Run comparison**.
+
+Set `HF_TOKEN` to a token from [Hugging Face access tokens](https://huggingface.co/settings/tokens) with permission to call Inference Providers. The desk sends chat requests to `https://router.huggingface.co/v1` for the model you select. It does not accept a model URL.
 
 `npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. When a model is ready, choose **Local vLLM** and run a comparison. Press Enter in the startup terminal to unload it and load the next model.
 

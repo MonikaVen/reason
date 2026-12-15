@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { executeEpisode, snapshot, restore, type Budget } from "./core"
 import { assertBundledAnswers, DATASETS } from "./datasets"
-import { DemoModel, ScriptedModel, VllmModel } from "./demo-model"
-import { runExperiment, summarize } from "./experiment"
+import { HUGGINGFACE_CHAT_URL, HuggingFaceModel, ScriptedModel, VllmModel, isHuggingFaceModelId } from "./demo-model"
+import { summarize } from "./experiment"
 import { expressionHits24, gradeExample } from "./grade"
 import { evalExpr, Frac } from "./math"
 import { CurriculumScheduler, executePlan, htnSolve, retrieveMemories, trainLineWorld } from "./planning"
@@ -315,49 +315,19 @@ describe("search, belief, planning, memory, and learning", () => {
   })
 })
 
-describe("sample solver and experiment stream", () => {
+describe("experiment stream", () => {
   it("keeps the grading reference out of the solver prompt", async () => {
     const example = DATASETS.find((dataset) => dataset.id === "archive")!.examples[0]
     assert.equal(example.gradingReference, "Nemunas")
     assert.equal(example.task.prompt.includes("Nemunas"), false)
-    const model = new DemoModel()
-    const seen: string[] = []
-    const wrapped = {
-      async generate(messages: { role: string; content: string }[], options: Parameters<DemoModel["generate"]>[1]) {
-        seen.push(messages.map((message) => message.content).join("\n"))
-        return model.generate(messages, options)
-      },
-    }
-    const result = await executeEpisode(example.task, buildTechnique("react", { maxSteps: 4 }), wrapped, budget, 2, toolsForTask(example.task.metadata), {})
-    assert.equal(seen[0].includes("Nemunas"), false)
+    const model = new ScriptedModel([
+      JSON.stringify({ thought: "Look up the library.", action: { name: "lookup", arguments: { query: "Amber Library" } }, answer: null, done: false }),
+      JSON.stringify({ thought: "Look up the city.", action: { name: "lookup", arguments: { query: "Kaunas" } }, answer: null, done: false }),
+      JSON.stringify({ thought: "The passage names the river.", action: null, answer: "Nemunas", done: true }),
+    ])
+    const result = await executeEpisode(example.task, buildTechnique("react", { maxSteps: 4 }), model, budget, 2, toolsForTask(example.task.metadata), {})
+    assert.equal(model.requests[0].map((message) => message.content).join("\n").includes("Nemunas"), false)
     assert.equal(gradeExample(example, result.finalAnswer).correct, true)
-  })
-
-  it("separates direct guesses from chain-of-thought on the same items", async () => {
-    const events = []
-    for await (const event of runExperiment(
-      {
-        datasets: [{ id: "words", limit: 4 }],
-        techniques: [
-          { id: "direct" },
-          { id: "chain_of_thought", params: { mode: "single" } },
-        ],
-        seed: 7,
-        stepDelayMs: 0,
-      },
-      new DemoModel(),
-    )) {
-      events.push(event)
-    }
-    const summaries = events.filter((event) => event.type === "summary")
-    assert.ok(summaries.length >= 4)
-    const last = summaries.at(-1)
-    assert.ok(last && last.type === "summary")
-    const direct = last.rows.find((row) => row.technique === "direct")
-    const cot = last.rows.find((row) => row.technique === "chain_of_thought")
-    assert.equal(direct?.accuracy, 0)
-    assert.equal(cot?.accuracy, 1)
-    assert.ok(summaries.length === events.filter((event) => event.type === "episode").length)
   })
 
   it("updates the summary after every graded episode", () => {
@@ -370,7 +340,33 @@ describe("sample solver and experiment stream", () => {
   })
 })
 
-describe("remote adapters", () => {
+describe("model adapters", () => {
+  it("accepts a hub id and rejects a url", () => {
+    assert.equal(isHuggingFaceModelId("Qwen/Qwen2.5-7B-Instruct"), true)
+    assert.equal(isHuggingFaceModelId("Qwen/Qwen2.5-7B-Instruct:featherless-ai"), true)
+    assert.equal(isHuggingFaceModelId("https://router.huggingface.co/v1"), false)
+    assert.equal(isHuggingFaceModelId("../secrets"), false)
+  })
+
+  it("posts chat completions to the Hugging Face router", async () => {
+    const calls: { url: string; authorization: string | null; model: string }[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string }
+      const headers = new Headers(init?.headers)
+      calls.push({ url: String(input), authorization: headers.get("authorization"), model: body.model })
+      return new Response(JSON.stringify({ choices: [{ message: { content: "4" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 })
+    }
+    const model = new HuggingFaceModel("Qwen/Qwen2.5-7B-Instruct", "hf-test-token", fetchImpl)
+    await model.generate([{ role: "user", content: "hi" }], { maxTokens: 8, temperature: 0, seed: 1, jsonMode: false })
+    assert.deepEqual(calls, [
+      {
+        url: HUGGINGFACE_CHAT_URL,
+        authorization: "Bearer hf-test-token",
+        model: "Qwen/Qwen2.5-7B-Instruct",
+      },
+    ])
+  })
+
   it("posts chat completions to the local vLLM server", async () => {
     const calls: { url: string; authorization: string | null; model: string }[] = []
     const fetchImpl: typeof fetch = async (input, init) => {

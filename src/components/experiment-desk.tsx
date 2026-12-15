@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
-import { DATASET_CATALOG, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
+import { DATASET_CATALOG, HUGGINGFACE_MODELS, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
 import type { EpisodeRow, SummaryRow, Tick } from "@/lib/engine/experiment"
 
 type Step = { id: number; kind: string; title: string; body: string }
@@ -45,8 +45,9 @@ export function ExperimentDesk() {
   const [seed, setSeed] = useState(7)
   const [calls, setCalls] = useState(16)
   const [curriculum, setCurriculum] = useState(false)
-  const [model, setModel] = useState<"demo" | "vllm">("demo")
-  const [available, setAvailable] = useState({ demo: true, vllm: false, servedModel: null as string | null })
+  const [model, setModel] = useState<"huggingface" | "vllm">("huggingface")
+  const [hfModel, setHfModel] = useState(HUGGINGFACE_MODELS[0].id)
+  const [available, setAvailable] = useState({ huggingface: false, vllm: false, servedModel: null as string | null })
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
   const [planned, setPlanned] = useState(0)
   const [doneCount, setDoneCount] = useState(0)
@@ -60,26 +61,23 @@ export function ExperimentDesk() {
   const runId = useRef<string | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
 
-  const sawVllm = useRef(false)
-
   useEffect(() => {
     let cancelled = false
     async function loadCatalog() {
       try {
         const response = await fetch("/api/catalog")
-        const body = (await response.json()) as { models: { demo: boolean; vllm: boolean; servedModel: string | null } }
+        const body = (await response.json()) as { models: { huggingface: boolean; vllm: boolean; servedModel: string | null } }
         if (cancelled) return
         setAvailable(body.models)
-        if (!body.models.vllm) {
-          setModel("demo")
-          return
-        }
-        if (!sawVllm.current) {
-          sawVllm.current = true
-          setModel("vllm")
-        }
+        setModel((current) => {
+          if (current === "huggingface" && body.models.huggingface) return current
+          if (current === "vllm" && body.models.vllm) return current
+          if (body.models.huggingface) return "huggingface"
+          if (body.models.vllm) return "vllm"
+          return "huggingface"
+        })
       } catch {
-        if (!cancelled) setAvailable({ demo: true, vllm: false, servedModel: null })
+        if (!cancelled) setAvailable({ huggingface: false, vllm: false, servedModel: null })
       }
     }
     void loadCatalog()
@@ -140,6 +138,7 @@ export function ExperimentDesk() {
         seed,
         curriculum,
         model,
+        huggingfaceModel: model === "huggingface" ? hfModel : undefined,
         budget: { maxLlmCalls: calls, maxIterations: calls },
       }),
     })
@@ -227,7 +226,7 @@ export function ExperimentDesk() {
       <p className="rounded-md border border-[#e2c7a4] bg-[#f8ecdc] px-3 py-2 text-sm text-[#5c4030]">
         {model === "vllm"
           ? `Local vLLM is serving ${available.servedModel ?? "the current model"}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`
-          : "Sample solver on bundled tasks. These scores show how the procedures differ. They are not published model accuracy. The grading reference is withheld from the solver and shown here only after the episode."}
+          : `Hugging Face model ${hfModel}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`}
       </p>
 
       <div className="grid items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)_300px]">
@@ -262,11 +261,33 @@ export function ExperimentDesk() {
           </div>
           <div className="space-y-2">
             <Label>Solver</Label>
-            <div className="flex flex-col gap-1 text-sm">
-              <label className="flex items-center gap-2">
-                <input type="radio" name="model" checked={model === "demo"} onChange={() => setModel("demo")} disabled={running} />
-                Sample solver
+            <div className="flex flex-col gap-2 text-sm">
+              <label className="flex items-start gap-2">
+                <input type="radio" name="model" className="mt-1" checked={model === "huggingface"} disabled={!available.huggingface || running} onChange={() => setModel("huggingface")} />
+                <span>
+                  Hugging Face
+                  <span className="block text-xs text-muted-foreground">
+                    {available.huggingface ? "Inference Providers on your token." : "Not configured. Add HF_TOKEN from your Hugging Face access tokens."}
+                  </span>
+                </span>
               </label>
+              {model === "huggingface" ? (
+                <label className="ml-6 text-xs">
+                  Model
+                  <select
+                    className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1"
+                    disabled={running || !available.huggingface}
+                    value={hfModel}
+                    onChange={(event) => setHfModel(event.target.value)}
+                  >
+                    {HUGGINGFACE_MODELS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label className="flex items-start gap-2">
                 <input type="radio" name="model" className="mt-1" checked={model === "vllm"} disabled={!available.vllm || running} onChange={() => setModel("vllm")} />
                 <span>
@@ -281,7 +302,12 @@ export function ExperimentDesk() {
             </div>
           </div>
           <div className="flex gap-2">
-            <Button type="button" className="flex-1" disabled={running || datasets.length === 0 || techniques.length === 0} onClick={run}>
+            <Button
+              type="button"
+              className="flex-1"
+              disabled={running || datasets.length === 0 || techniques.length === 0 || (model === "huggingface" ? !available.huggingface : !available.vllm)}
+              onClick={run}
+            >
               {running ? "Running" : "Run comparison"}
             </Button>
             {running ? (

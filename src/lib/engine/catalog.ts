@@ -82,6 +82,15 @@ export const TECHNIQUE_CATALOG: TechniqueMeta[] = [
   { id: "cot_then_verify", label: "CoT then verify", blurb: "Chain of thought, then a verification pass on that answer.", capabilities: ["text"], params: [] },
 ]
 
+export const HUGGINGFACE_MODELS: { id: string; label: string }[] = [
+  { id: "Qwen/Qwen2.5-7B-Instruct", label: "Qwen2.5 7B Instruct" },
+  { id: "Qwen/Qwen2.5-1.5B-Instruct", label: "Qwen2.5 1.5B Instruct" },
+  { id: "meta-llama/Llama-3.1-8B-Instruct", label: "Llama 3.1 8B Instruct" },
+  { id: "google/gemma-2-2b-it", label: "Gemma 2 2B Instruct" },
+  { id: "mistralai/Mistral-7B-Instruct-v0.3", label: "Mistral 7B Instruct" },
+  { id: "HuggingFaceTB/SmolLM2-1.7B-Instruct", label: "SmolLM2 1.7B Instruct" },
+]
+
 export const PRESETS: { id: string; label: string; dataset: string; techniques: string[] }[] = [
   { id: "arithmetic", label: "Arithmetic", dataset: "words", techniques: ["direct", "chain_of_thought", "self_consistency", "reflexion"] },
   { id: "search", label: "Search", dataset: "game24", techniques: ["direct", "astar", "mcts"] },

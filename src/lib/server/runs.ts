@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { DEFAULT_BUDGET, type Budget } from "../engine/core"
 import { DATASET_CATALOG, TECHNIQUE_CATALOG } from "../engine/catalog"
-import { DemoModel, VllmModel } from "../engine/demo-model"
+import { HuggingFaceModel, VllmModel, isHuggingFaceModelId } from "../engine/demo-model"
 import { runExperiment, type ExperimentConfig, type RunEvent, type TechniqueSelection } from "../engine/experiment"
 
 export type PublicRunEvent = RunEvent
@@ -29,7 +29,8 @@ export type RunRequest = {
   seed: number
   budget: Partial<Budget>
   curriculum: boolean
-  model: "demo" | "vllm"
+  model: "huggingface" | "vllm"
+  huggingfaceModel?: string
 }
 
 export const LOCAL_VLLM_URL = "http://127.0.0.1:8000/v1"
@@ -49,8 +50,8 @@ export async function localVllmStatus(): Promise<{ up: boolean; model: string | 
 export function parseRunRequest(body: unknown): RunRequest {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected a configuration object.")
   const record = body as Record<string, unknown>
-  if ("baseUrl" in record || "url" in record || "apiKey" in record || "modelName" in record || "host" in record) {
-    throw new Error("Models run on the local vLLM server only.")
+  if ("baseUrl" in record || "url" in record || "apiKey" in record || "modelName" in record || "host" in record || "token" in record || "hfToken" in record) {
+    throw new Error("The model endpoint and token stay on the server.")
   }
   const datasets = Array.isArray(record.datasets) ? record.datasets : []
   const techniques = Array.isArray(record.techniques) ? record.techniques : []
@@ -85,7 +86,14 @@ export function parseRunRequest(body: unknown): RunRequest {
   })
   const episodes = parsedDatasets.reduce((sum, dataset) => sum + dataset.limit, 0) * parsedTechniques.length
   if (episodes > MAX_EPISODES) throw new Error("That selection is above 32 episodes. Lower the sample or turn a technique off.")
-  const model = record.model === "vllm" ? "vllm" : "demo"
+  if (record.model !== "huggingface" && record.model !== "vllm") {
+    throw new Error("Choose a Hugging Face model or local vLLM.")
+  }
+  const model = record.model
+  const huggingfaceModel = typeof record.huggingfaceModel === "string" ? record.huggingfaceModel.trim() : ""
+  if (model === "huggingface" && !isHuggingFaceModelId(huggingfaceModel)) {
+    throw new Error("Choose a Hugging Face model id such as Qwen/Qwen2.5-7B-Instruct.")
+  }
   const seed = clamp(Number(record.seed ?? 7), 1, 99999)
   const budgetInput = record.budget && typeof record.budget === "object" ? (record.budget as Record<string, unknown>) : {}
   const budget: Partial<Budget> = {
@@ -94,7 +102,7 @@ export function parseRunRequest(body: unknown): RunRequest {
     maxIterations: clamp(Number(budgetInput.maxIterations ?? DEFAULT_BUDGET.maxIterations), 1, 24),
     maxTotalTokens: clamp(Number(budgetInput.maxTotalTokens ?? DEFAULT_BUDGET.maxTotalTokens), 200, 20000),
     maxOutputTokens: clamp(Number(budgetInput.maxOutputTokens ?? DEFAULT_BUDGET.maxOutputTokens), 100, 4000),
-    maxSeconds: model === "vllm" ? 300 : 25,
+    maxSeconds: 300,
   }
   return {
     datasets: parsedDatasets,
@@ -103,6 +111,7 @@ export function parseRunRequest(body: unknown): RunRequest {
     budget,
     curriculum: record.curriculum === true,
     model,
+    huggingfaceModel: model === "huggingface" ? huggingfaceModel : undefined,
   }
 }
 
@@ -111,10 +120,20 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
+export function huggingfaceConfigured() {
+  return Boolean(process.env.HF_TOKEN)
+}
+
 export async function startRun(request: RunRequest) {
   const servedModel = request.model === "vllm" ? (await localVllmStatus()).model : null
   if (request.model === "vllm" && !servedModel) {
     throw new Error("Local vLLM is not running. Select models in models.txt and run npm run startup.")
+  }
+  if (request.model === "huggingface" && !process.env.HF_TOKEN) {
+    throw new Error("Hugging Face is not configured. Add HF_TOKEN, then choose a model.")
+  }
+  if (request.model === "huggingface" && !request.huggingfaceModel) {
+    throw new Error("Choose a Hugging Face model id such as Qwen/Qwen2.5-7B-Instruct.")
   }
   prune()
   if ([...runs.values()].filter((run) => run.status === "running").length >= 2) {
@@ -139,11 +158,13 @@ export async function startRun(request: RunRequest) {
     seed: request.seed,
     budget: request.budget,
     curriculum: request.curriculum,
-    stepDelayMs: request.model === "demo" ? 180 : 0,
+    stepDelayMs: 0,
   }
   void (async () => {
     try {
-      const languageModel = servedModel ? new VllmModel(LOCAL_VLLM_URL, servedModel) : new DemoModel()
+      const languageModel = servedModel
+        ? new VllmModel(LOCAL_VLLM_URL, servedModel)
+        : new HuggingFaceModel(request.huggingfaceModel!, process.env.HF_TOKEN!)
       for await (const event of runExperiment(config, languageModel, () => stopped)) {
         publish(record, event)
         if (event.type === "error") record.status = "error"
