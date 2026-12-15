@@ -8,6 +8,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { DATASET_CATALOG, HUGGINGFACE_MODELS, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
 import type { EpisodeRow, SummaryRow, Tick } from "@/lib/engine/experiment"
+import { plotsSvg } from "@/lib/engine/plots"
 
 type Step = { id: number; kind: string; title: string; body: string }
 type Live = {
@@ -478,14 +479,29 @@ function GradeStamp({ grade }: { grade: NonNullable<Live["grade"]> }) {
   )
 }
 
+function downloadPlots(summary: SummaryRow[], ticks: Tick[]) {
+  const blob = new Blob([plotsSvg(summary, ticks)], { type: "image/svg+xml" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = "reason-ctrl-plots.svg"
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 function Plots({ summary, ticks }: { summary: SummaryRow[]; ticks: Tick[] }) {
   const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
   const flash = useMemo(() => summary.reduce((sum, row) => sum + row.episodes, 0), [summary])
   return (
     <aside className="flex flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
-      <div>
-        <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Plots</h2>
-        <p className="text-xs text-muted-foreground">Bars ease to the new accuracy after each graded episode. Token totals move on every call.</p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Plots</h2>
+          <p className="text-xs text-muted-foreground">Bars ease to the new accuracy after each graded episode. Token totals move on every call.</p>
+        </div>
+        <Button type="button" variant="outline" size="sm" disabled={summary.length === 0 && ticks.length === 0} onClick={() => downloadPlots(summary, ticks)}>
+          Export SVG
+        </Button>
       </div>
       {summary.length === 0 && ticks.length === 0 ? (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">
