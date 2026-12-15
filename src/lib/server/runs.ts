@@ -8,6 +8,7 @@ export type PublicRunEvent = RunEvent
 
 type RunRecord = {
   id: string
+  owner: string
   status: "running" | "done" | "error"
   events: PublicRunEvent[]
   listeners: Set<(event: PublicRunEvent) => void>
@@ -15,8 +16,15 @@ type RunRecord = {
   started: number
 }
 
-const store = globalThis as unknown as { __reasonRuns?: Map<string, RunRecord> }
+const store = globalThis as unknown as {
+  __reasonRuns?: Map<string, RunRecord>
+  __reasonStarts?: { owner: string; at: number }[]
+}
 const runs = (store.__reasonRuns ??= new Map<string, RunRecord>())
+const starts = (store.__reasonStarts ??= [])
+
+const MAX_STARTS_PER_HOUR = 30
+const MAX_STARTS_PER_DAY = 100
 
 const MAX_DATASETS = 2
 const MAX_TECHNIQUES = 4
@@ -124,7 +132,7 @@ export function huggingfaceConfigured() {
   return Boolean(process.env.HF_TOKEN)
 }
 
-export async function startRun(request: RunRequest) {
+export async function startRun(request: RunRequest, owner: string) {
   const servedModel = request.model === "vllm" ? (await localVllmStatus()).model : null
   if (request.model === "vllm" && !servedModel) {
     throw new Error("Local vLLM is not running. Select models in models.txt and run npm run startup.")
@@ -136,13 +144,16 @@ export async function startRun(request: RunRequest) {
     throw new Error("Choose a Hugging Face model id such as Qwen/Qwen2.5-7B-Instruct.")
   }
   prune()
-  if ([...runs.values()].filter((run) => run.status === "running").length >= 2) {
+  const running = [...runs.values()].filter((run) => run.owner === owner && run.status === "running").length
+  if (running >= 2) {
     throw new Error("Two runs are already in progress.")
   }
+  if (request.model === "huggingface") reserveStart(owner)
   const id = randomUUID()
   let stopped = false
   const record: RunRecord = {
     id,
+    owner,
     status: "running",
     events: [],
     listeners: new Set(),
@@ -184,8 +195,23 @@ function publish(record: RunRecord, event: PublicRunEvent) {
   for (const listener of record.listeners) listener(event)
 }
 
-export function getRun(id: string) {
-  return runs.get(id) ?? null
+export function getRun(id: string, owner: string) {
+  const run = runs.get(id)
+  if (!run || run.owner !== owner) return null
+  return run
+}
+
+function reserveStart(owner: string) {
+  const now = Date.now()
+  const day = 24 * 60 * 60 * 1000
+  for (let index = starts.length - 1; index >= 0; index -= 1) {
+    if (now - starts[index].at >= day) starts.splice(index, 1)
+  }
+  const mine = starts.filter((mark) => mark.owner === owner)
+  const hour = mine.filter((mark) => now - mark.at < 60 * 60 * 1000).length
+  if (hour >= MAX_STARTS_PER_HOUR) throw new Error("Too many comparisons this hour. Wait and try again.")
+  if (mine.length >= MAX_STARTS_PER_DAY) throw new Error("Too many comparisons today. Wait and try again.")
+  starts.push({ owner, at: now })
 }
 
 function prune() {

@@ -1,9 +1,12 @@
+import { requireIdentity } from "../../../../../../cursor/identity"
 import { getRun } from "@/lib/server/runs"
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const identity = await requireIdentity(request)
+  if (identity instanceof Response) return identity
   const { id } = await context.params
-  const run = getRun(id)
-  if (!run) return Response.json({ error: "Unknown run." }, { status: 404 })
+  const run = getRun(id, identity.sub)
+  if (!run) return Response.json({ error: "Unknown run." }, { status: 404, headers: { "cache-control": "private, no-store" } })
   const encoder = new TextEncoder()
   let closed = false
   const stream = new ReadableStream({
@@ -36,7 +39,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "private, no-store",
       Connection: "keep-alive",
     },
   })
