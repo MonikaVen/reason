@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { connection } from "next/server"
 import { DEFAULT_BUDGET, type Budget } from "../engine/core"
 import { DATASET_CATALOG, TECHNIQUE_CATALOG } from "../engine/catalog"
 import { HuggingFaceModel, VllmModel, isHuggingFaceModelId } from "../engine/demo-model"
@@ -128,16 +129,19 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
-export function huggingfaceConfigured() {
+export async function huggingfaceConfigured() {
+  await connection()
   return Boolean(process.env.HF_TOKEN)
 }
 
 export async function startRun(request: RunRequest, owner: string) {
+  await connection()
+  const huggingFaceToken = process.env.HF_TOKEN ?? ""
   const servedModel = request.model === "vllm" ? (await localVllmStatus()).model : null
   if (request.model === "vllm" && !servedModel) {
     throw new Error("Local vLLM is not running. Select models in models.txt and run npm run startup.")
   }
-  if (request.model === "huggingface" && !process.env.HF_TOKEN) {
+  if (request.model === "huggingface" && !huggingFaceToken) {
     throw new Error("Hugging Face is not configured. Add HF_TOKEN, then choose a model.")
   }
   if (request.model === "huggingface" && !request.huggingfaceModel) {
@@ -175,7 +179,7 @@ export async function startRun(request: RunRequest, owner: string) {
     try {
       const languageModel = servedModel
         ? new VllmModel(LOCAL_VLLM_URL, servedModel)
-        : new HuggingFaceModel(request.huggingfaceModel!, process.env.HF_TOKEN!)
+        : new HuggingFaceModel(request.huggingfaceModel!, huggingFaceToken)
       for await (const event of runExperiment(config, languageModel, () => stopped)) {
         publish(record, event)
         if (event.type === "error") record.status = "error"

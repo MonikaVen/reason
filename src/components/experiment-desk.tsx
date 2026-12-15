@@ -47,7 +47,7 @@ export function ExperimentDesk() {
   const [calls, setCalls] = useState(16)
   const [curriculum, setCurriculum] = useState(false)
   const [model, setModel] = useState<"huggingface" | "vllm">("huggingface")
-  const [hfModel, setHfModel] = useState(HUGGINGFACE_MODELS[0].id)
+  const [hfModel, setHfModel] = useState("meta-llama/Llama-3.1-8B-Instruct")
   const [available, setAvailable] = useState({ huggingface: false, vllm: false, servedModel: null as string | null })
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
   const [planned, setPlanned] = useState(0)

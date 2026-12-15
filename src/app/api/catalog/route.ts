@@ -2,12 +2,12 @@ import { DATASET_CATALOG, HUGGINGFACE_MODELS, PRESETS, TECHNIQUE_CATALOG } from 
 import { huggingfaceConfigured, localVllmStatus } from "@/lib/server/runs"
 
 export async function GET() {
-  const vllm = await localVllmStatus()
+  const [huggingface, vllm] = await Promise.all([huggingfaceConfigured(), localVllmStatus()])
   return Response.json({
     datasets: DATASET_CATALOG,
     techniques: TECHNIQUE_CATALOG,
     presets: PRESETS,
     huggingfaceModels: HUGGINGFACE_MODELS,
-    models: { huggingface: huggingfaceConfigured(), vllm: vllm.up, servedModel: vllm.model },
+    models: { huggingface, vllm: vllm.up, servedModel: vllm.model },
   })
 }

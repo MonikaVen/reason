@@ -44,7 +44,11 @@ export class HuggingFaceModel implements LanguageModel {
       }),
       signal: AbortSignal.timeout(120000),
     })
-    if (!response.ok) throw new Error(`Hugging Face request failed (${response.status}).`)
+    if (!response.ok) {
+      const detail = await response.text()
+      const message = detail.replace(/\s+/g, " ").slice(0, 180)
+      throw new Error(message ? `Hugging Face request failed (${response.status}): ${message}` : `Hugging Face request failed (${response.status}).`)
+    }
     const body = (await response.json()) as {
       choices?: { message?: { content?: string }; finish_reason?: string }[]
       usage?: { prompt_tokens?: number; completion_tokens?: number }

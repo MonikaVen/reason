@@ -83,9 +83,10 @@ export const TECHNIQUE_CATALOG: TechniqueMeta[] = [
 ]
 
 export const HUGGINGFACE_MODELS: { id: string; label: string }[] = [
+  { id: "mistralai/Ministral-3-3B-Instruct-2512", label: "Ministral 3 3B" },
+  { id: "meta-llama/Llama-3.1-8B-Instruct", label: "Llama 3.1 8B Instruct" },
   { id: "Qwen/Qwen2.5-7B-Instruct", label: "Qwen2.5 7B Instruct" },
   { id: "Qwen/Qwen2.5-1.5B-Instruct", label: "Qwen2.5 1.5B Instruct" },
-  { id: "meta-llama/Llama-3.1-8B-Instruct", label: "Llama 3.1 8B Instruct" },
   { id: "google/gemma-2-2b-it", label: "Gemma 2 2B Instruct" },
   { id: "mistralai/Mistral-7B-Instruct-v0.3", label: "Mistral 7B Instruct" },
   { id: "HuggingFaceTB/SmolLM2-1.7B-Instruct", label: "SmolLM2 1.7B Instruct" },

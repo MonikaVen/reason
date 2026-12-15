@@ -343,6 +343,7 @@ describe("experiment stream", () => {
 describe("model adapters", () => {
   it("accepts a hub id and rejects a url", () => {
     assert.equal(isHuggingFaceModelId("Qwen/Qwen2.5-7B-Instruct"), true)
+    assert.equal(isHuggingFaceModelId("mistralai/Ministral-3-3B-Instruct-2512"), true)
     assert.equal(isHuggingFaceModelId("Qwen/Qwen2.5-7B-Instruct:featherless-ai"), true)
     assert.equal(isHuggingFaceModelId("https://router.huggingface.co/v1"), false)
     assert.equal(isHuggingFaceModelId("../secrets"), false)
@@ -365,6 +366,20 @@ describe("model adapters", () => {
         model: "Qwen/Qwen2.5-7B-Instruct",
       },
     ])
+  })
+
+  it("includes the router error and not the token", async () => {
+    const fetchImpl: typeof fetch = async () => new Response('{"error":"Chat completion model not found"}', { status: 404 })
+    const model = new HuggingFaceModel("mistralai/Ministral-3-3B-Instruct-2512", "hf-test-token", fetchImpl)
+    await assert.rejects(
+      () => model.generate([{ role: "user", content: "hi" }], { maxTokens: 8, temperature: 0, seed: 1, jsonMode: false }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error)
+        assert.match(error.message, /model not found/)
+        assert.equal(error.message.includes("hf-test-token"), false)
+        return true
+      },
+    )
   })
 
   it("posts chat completions to the local vLLM server", async () => {
