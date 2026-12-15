@@ -14,7 +14,9 @@ npm run dev
 
 Open the local dev server, pick a preset (Arithmetic, Search, Tools, Belief, or Planning), choose a Hugging Face model, and press **Run comparison**.
 
-Set `HF_TOKEN` to a token from [Hugging Face access tokens](https://huggingface.co/settings/tokens) with permission to call Inference Providers. The desk sends chat requests to `https://router.huggingface.co/v1` for the model you select. It does not accept a model URL.
+Set the Hugging Face token under **API key** in the desk, or set `HF_TOKEN` for the app from a token at [Hugging Face access tokens](https://huggingface.co/settings/tokens) with permission to call Inference Providers. A key saved in the desk stays on the server until restart and is not shown again. The desk sends chat requests to `https://router.huggingface.co/v1` for the model you select. It does not accept a model URL.
+
+After an answer lands, use the thumbs to mark it correct or incorrect. That label is yours. The automatic grade stays beside it.
 
 `npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. When a model is ready, choose **Local vLLM** and run a comparison. Press Enter in the startup terminal to unload it and load the next model.
 

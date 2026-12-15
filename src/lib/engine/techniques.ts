@@ -587,7 +587,7 @@ class BayesianUpdate extends Base {
       finish(state, "invalid_output", "could not read prior and likelihoods")
       return { state, terminal: true }
     }
-    const prior = Number(state.task.prompt.match(/P\(H\)\s*=\s*([0-9.]+)/)?.[1] ?? "0")
+    const prior = Number(state.task.prompt.match(/P\(H\)\s*=\s*([0-9]+(?:\.[0-9]+)?)/)?.[1] ?? "0")
     const value = Number(posterior)
     state.beliefs = { H: value, not_H: Math.round((1 - value) * 1e6) / 1e6 }
     state.uncertainty = { entropy: Math.round(entropy([value, 1 - value]) * 1e6) / 1e6 }

@@ -267,6 +267,7 @@ describe("search, belief, planning, memory, and learning", () => {
     assert.equal(model.requests.length, 0)
     assert.equal(gradeExample(example, result.finalAnswer).correct, true)
     assert.ok(Math.abs((result.artifacts.beliefs as { H: number }).H - 2 / 3) < 1e-5)
+    assert.equal((result.artifacts.techniqueState as { prior: number }).prior, 0.2)
   })
 
   it("backtracks to a method whose preconditions hold", () => {

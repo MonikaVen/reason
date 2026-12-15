@@ -21,6 +21,8 @@ type Live = {
   grade?: { correct: boolean | null; answer: string | null; reference: string; status: string }
 }
 type Skipped = { dataset: string; technique: string; reason: string }
+type TokenSource = "settings" | "app" | "none"
+type Mark = "up" | "down"
 type RunEvent =
   | { type: "started"; planned: number; skipped: Skipped[] }
   | { type: "episode_started"; index: number; dataset: string; technique: string; taskId: string; prompt: string }
@@ -48,7 +50,11 @@ export function ExperimentDesk() {
   const [curriculum, setCurriculum] = useState(false)
   const [model, setModel] = useState<"huggingface" | "vllm">("huggingface")
   const [hfModel, setHfModel] = useState("meta-llama/Llama-3.1-8B-Instruct")
-  const [available, setAvailable] = useState({ huggingface: false, vllm: false, servedModel: null as string | null })
+  const [available, setAvailable] = useState({ huggingface: false, vllm: false, servedModel: null as string | null, tokenSource: "none" as TokenSource })
+  const [tokenDraft, setTokenDraft] = useState("")
+  const [tokenNote, setTokenNote] = useState<string | null>(null)
+  const [episodes, setEpisodes] = useState<EpisodeRow[]>([])
+  const [marks, setMarks] = useState<Record<number, Mark>>({})
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
   const [planned, setPlanned] = useState(0)
   const [doneCount, setDoneCount] = useState(0)
@@ -67,9 +73,9 @@ export function ExperimentDesk() {
     async function loadCatalog() {
       try {
         const response = await fetch("/api/catalog")
-        const body = (await response.json()) as { models: { huggingface: boolean; vllm: boolean; servedModel: string | null } }
+        const body = (await response.json()) as { models: { huggingface: boolean; vllm: boolean; servedModel: string | null; tokenSource?: TokenSource } }
         if (cancelled) return
-        setAvailable(body.models)
+        setAvailable({ ...body.models, tokenSource: body.models.tokenSource ?? "none" })
         setModel((current) => {
           if (current === "huggingface" && body.models.huggingface) return current
           if (current === "vllm" && body.models.vllm) return current
@@ -78,7 +84,7 @@ export function ExperimentDesk() {
           return "huggingface"
         })
       } catch {
-        if (!cancelled) setAvailable({ huggingface: false, vllm: false, servedModel: null })
+        if (!cancelled) setAvailable({ huggingface: false, vllm: false, servedModel: null, tokenSource: "none" })
       }
     }
     void loadCatalog()
@@ -95,6 +101,38 @@ export function ExperimentDesk() {
   }, [live?.steps.length, live?.grade?.status])
 
   const running = phase === "running"
+  const markedCorrect = episodes.filter((row) => marks[row.index] === "up").length
+  const markedIncorrect = episodes.filter((row) => marks[row.index] === "down").length
+
+  function markAnswer(index: number, value: Mark) {
+    setMarks((current) => {
+      const next = { ...current }
+      if (next[index] === value) delete next[index]
+      else next[index] = value
+      return next
+    })
+  }
+
+  async function saveToken(next: string) {
+    setTokenNote(null)
+    const response = await fetch("/api/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: next }),
+    })
+    const body = (await response.json()) as { saved?: boolean; error?: string }
+    if (!response.ok) {
+      setTokenNote(body.error ?? "The token was not saved.")
+      return
+    }
+    setTokenDraft("")
+    setTokenNote(body.saved ? "Saved on the server. It is not shown again." : "Cleared the token saved in this desk.")
+    const catalog = await fetch("/api/catalog")
+    if (catalog.ok) {
+      const payload = (await catalog.json()) as { models: { huggingface: boolean; vllm: boolean; servedModel: string | null; tokenSource?: TokenSource } }
+      setAvailable({ ...payload.models, tokenSource: payload.models.tokenSource ?? "none" })
+    }
+  }
   const episodeLabel = planned ? `${Math.min(doneCount + (running && live ? 1 : 0), planned)} / ${planned}` : "Not started"
 
   function applyPreset(id: string) {
@@ -129,6 +167,8 @@ export function ExperimentDesk() {
     setDoneCount(0)
     setHeldBack(0)
     setPlanned(0)
+    setEpisodes([])
+    setMarks({})
     setPhase("running")
     const response = await fetch("/api/experiments", {
       method: "POST",
@@ -164,6 +204,7 @@ export function ExperimentDesk() {
       } else if (event.type === "tick") {
         setTicks(event.ticks)
       } else if (event.type === "episode") {
+        setEpisodes((current) => [...current.filter((row) => row.index !== event.row.index), event.row])
         setDoneCount((count) => count + 1)
         setLive((current) =>
           current && current.index === event.row.index
@@ -231,7 +272,7 @@ export function ExperimentDesk() {
       </p>
 
       <div className="grid items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)_300px]">
-        <section className="flex max-h-none flex-col gap-4 overflow-hidden rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
+        <section className="flex max-h-none flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
           <div>
             <h2 className="font-medium">Presets</h2>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -268,7 +309,11 @@ export function ExperimentDesk() {
                 <span>
                   Hugging Face
                   <span className="block text-xs text-muted-foreground">
-                    {available.huggingface ? "Inference Providers on your token." : "Not configured. Add HF_TOKEN from your Hugging Face access tokens."}
+                    {available.tokenSource === "settings"
+                      ? "Using the token saved in API key."
+                      : available.tokenSource === "app"
+                        ? "Using the token saved for this app."
+                        : "Not configured. Save a token under API key."}
                   </span>
                 </span>
               </label>
@@ -289,6 +334,39 @@ export function ExperimentDesk() {
                   </select>
                 </label>
               ) : null}
+              <div className="space-y-2 rounded-md border border-border px-3 py-2">
+                <Label htmlFor="hf-token">API key</Label>
+                <p className="text-xs text-muted-foreground">
+                  Hugging Face access token. It is sent once to this desk and kept on the server until restart. It is not shown again. A token that should stay is{" "}
+                  <a className="underline" href="https://cursor.com/dashboard/apps/security/secrets" target="_blank" rel="noreferrer">
+                    HF_TOKEN in App Secrets
+                  </a>
+                  , created at{" "}
+                  <a className="underline" href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">
+                    Hugging Face
+                  </a>
+                  .
+                </p>
+                <Input
+                  id="hf-token"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="hf_..."
+                  value={tokenDraft}
+                  disabled={running}
+                  onChange={(event) => setTokenDraft(event.target.value)}
+                />
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" disabled={running || tokenDraft.trim().length === 0} onClick={() => void saveToken(tokenDraft.trim())}>
+                    Save key
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={running || available.tokenSource !== "settings"} onClick={() => void saveToken("")}>
+                    Clear saved key
+                  </Button>
+                </div>
+                {tokenNote ? <p className="text-xs text-muted-foreground">{tokenNote}</p> : null}
+              </div>
               <label className="flex items-start gap-2">
                 <input type="radio" name="model" className="mt-1" checked={model === "vllm"} disabled={!available.vllm || running} onChange={() => setModel("vllm")} />
                 <span>
@@ -328,7 +406,7 @@ export function ExperimentDesk() {
             </ul>
           ) : null}
           {heldBack > 0 ? <p className="text-xs text-muted-foreground">{heldBack} harder items stayed locked.</p> : null}
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+          <div className="space-y-4">
             <fieldset className="space-y-2" disabled={running}>
               <legend className="text-sm font-medium">Datasets</legend>
               {DATASET_CATALOG.map((dataset) => (
@@ -391,10 +469,36 @@ export function ExperimentDesk() {
                   </li>
                 ))}
               </ol>
-              {live.grade ? <GradeStamp grade={live.grade} /> : running ? <p className="font-mono text-xs text-[#c45c26]">Waiting for the next step…</p> : null}
+              {live.grade ? (
+                <GradeStamp grade={live.grade} mark={marks[live.index] ?? null} onMark={(value) => markAnswer(live.index, value)} />
+              ) : running ? (
+                <p className="font-mono text-xs text-[#c45c26]">Waiting for the next step…</p>
+              ) : null}
               <div ref={endRef} />
             </div>
           )}
+          {episodes.length > 0 ? (
+            <div className="mt-4 space-y-2 border-t border-border pt-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-sm font-medium">Your labels</h3>
+                <p className="text-xs text-muted-foreground">
+                  {markedCorrect} correct, {markedIncorrect} incorrect
+                </p>
+              </div>
+              <ul className="max-h-48 space-y-2 overflow-y-auto">
+                {episodes.map((row) => (
+                  <li key={row.index} className="rounded-md bg-[#f8ecdc] px-3 py-2 text-sm">
+                    <p className="font-medium">
+                      {row.techniqueLabel} · {row.taskId}
+                    </p>
+                    <p>Answer: {row.answer ?? "—"}</p>
+                    <p className="text-xs text-muted-foreground">Automatic grade: {row.correct ? "correct" : row.correct === false ? "incorrect" : "ungraded"}</p>
+                    <AnswerThumbs mark={marks[row.index] ?? null} onMark={(value) => markAnswer(row.index, value)} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </section>
 
         <Plots summary={summary} ticks={ticks} />
@@ -465,7 +569,7 @@ function TechniqueRow({
   )
 }
 
-function GradeStamp({ grade }: { grade: NonNullable<Live["grade"]> }) {
+function GradeStamp({ grade, mark, onMark }: { grade: NonNullable<Live["grade"]>; mark: Mark | null; onMark: (value: Mark) => void }) {
   const tone = grade.correct ? "text-[#2f6b45]" : grade.correct === false ? "text-[#8f3a2a]" : "text-muted-foreground"
   const label = grade.correct ? "Correct" : grade.correct === false ? "Incorrect" : "Ungraded"
   return (
@@ -475,6 +579,20 @@ function GradeStamp({ grade }: { grade: NonNullable<Live["grade"]> }) {
       </p>
       <p>Answer: {grade.answer ?? "—"}</p>
       <p className="text-muted-foreground">Reference, not sent to the solver: {grade.reference}</p>
+      <AnswerThumbs mark={mark} onMark={onMark} />
+    </div>
+  )
+}
+
+function AnswerThumbs({ mark, onMark }: { mark: Mark | null; onMark: (value: Mark) => void }) {
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <Button type="button" size="sm" variant={mark === "up" ? "default" : "outline"} aria-pressed={mark === "up"} aria-label="Mark answer correct" onClick={() => onMark("up")}>
+        👍 Correct
+      </Button>
+      <Button type="button" size="sm" variant={mark === "down" ? "default" : "outline"} aria-pressed={mark === "down"} aria-label="Mark answer incorrect" onClick={() => onMark("down")}>
+        👎 Incorrect
+      </Button>
     </div>
   )
 }

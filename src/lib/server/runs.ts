@@ -20,9 +20,11 @@ type RunRecord = {
 const store = globalThis as unknown as {
   __reasonRuns?: Map<string, RunRecord>
   __reasonStarts?: { owner: string; at: number }[]
+  __reasonTokens?: Map<string, string>
 }
 const runs = (store.__reasonRuns ??= new Map<string, RunRecord>())
 const starts = (store.__reasonStarts ??= [])
+const viewerTokens = (store.__reasonTokens ??= new Map<string, string>())
 
 const MAX_STARTS_PER_HOUR = 30
 const MAX_STARTS_PER_DAY = 100
@@ -129,20 +131,27 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
-export async function huggingfaceConfigured() {
+export function rememberHuggingFaceToken(owner: string, token: string) {
+  if (token) viewerTokens.set(owner, token)
+  else viewerTokens.delete(owner)
+}
+
+export async function huggingFaceAccess(owner: string): Promise<{ ready: boolean; source: "settings" | "app" | "none" }> {
   await connection()
-  return Boolean(process.env.HF_TOKEN)
+  if (viewerTokens.has(owner)) return { ready: true, source: "settings" }
+  if (process.env.HF_TOKEN) return { ready: true, source: "app" }
+  return { ready: false, source: "none" }
 }
 
 export async function startRun(request: RunRequest, owner: string) {
   await connection()
-  const huggingFaceToken = process.env.HF_TOKEN ?? ""
+  const huggingFaceToken = viewerTokens.get(owner) || process.env.HF_TOKEN || ""
   const servedModel = request.model === "vllm" ? (await localVllmStatus()).model : null
   if (request.model === "vllm" && !servedModel) {
     throw new Error("Local vLLM is not running. Select models in models.txt and run npm run startup.")
   }
   if (request.model === "huggingface" && !huggingFaceToken) {
-    throw new Error("Hugging Face is not configured. Add HF_TOKEN, then choose a model.")
+    throw new Error("Hugging Face is not configured. Save a token under API key, or set HF_TOKEN for the app.")
   }
   if (request.model === "huggingface" && !request.huggingfaceModel) {
     throw new Error("Choose a Hugging Face model id such as Qwen/Qwen2.5-7B-Instruct.")
