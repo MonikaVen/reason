@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { executeEpisode, snapshot, restore, type Budget } from "./core"
 import { assertBundledAnswers, DATASETS } from "./datasets"
-import { HUGGINGFACE_CHAT_URL, HuggingFaceModel, ScriptedModel, VllmModel, isHuggingFaceModelId } from "./demo-model"
+import { HUGGINGFACE_CHAT_URL, OPENAI_CHAT_URL, HuggingFaceModel, OpenAIModel, ScriptedModel, VllmModel, isHuggingFaceModelId, isOpenAIModelId } from "./demo-model"
 import { summarize } from "./experiment"
 import { expressionHits24, gradeExample } from "./grade"
 import { evalExpr, Frac } from "./math"
@@ -347,6 +347,8 @@ describe("model adapters", () => {
     assert.equal(isHuggingFaceModelId("mistralai/Ministral-3-3B-Instruct-2512"), true)
     assert.equal(isHuggingFaceModelId("Qwen/Qwen2.5-7B-Instruct:featherless-ai"), true)
     assert.equal(isHuggingFaceModelId("https://router.huggingface.co/v1"), false)
+    assert.equal(isOpenAIModelId("gpt-6-luna"), true)
+    assert.equal(isOpenAIModelId("https://api.openai.com/v1"), false)
     assert.equal(isHuggingFaceModelId("../secrets"), false)
   })
 
@@ -381,6 +383,25 @@ describe("model adapters", () => {
         return true
       },
     )
+  })
+
+  it("posts chat completions to the OpenAI API", async () => {
+    const calls: { url: string; authorization: string | null; model: string }[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string }
+      const headers = new Headers(init?.headers)
+      calls.push({ url: String(input), authorization: headers.get("authorization"), model: body.model })
+      return new Response(JSON.stringify({ choices: [{ message: { content: "4" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 })
+    }
+    const model = new OpenAIModel("gpt-6-luna", "sk-test-key-abcdefghijklmnopqrstuvwxyz", fetchImpl)
+    await model.generate([{ role: "user", content: "hi" }], { maxTokens: 8, temperature: 0, seed: 1, jsonMode: false })
+    assert.deepEqual(calls, [
+      {
+        url: OPENAI_CHAT_URL,
+        authorization: "Bearer sk-test-key-abcdefghijklmnopqrstuvwxyz",
+        model: "gpt-6-luna",
+      },
+    ])
   })
 
   it("posts chat completions to the local vLLM server", async () => {

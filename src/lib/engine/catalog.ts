@@ -82,6 +82,13 @@ export const TECHNIQUE_CATALOG: TechniqueMeta[] = [
   { id: "cot_then_verify", label: "CoT then verify", blurb: "Chain of thought, then a verification pass on that answer.", capabilities: ["text"], params: [] },
 ]
 
+export const OPENAI_MODELS: { id: string; label: string }[] = [
+  { id: "gpt-6-luna", label: "GPT-6 Luna" },
+  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+]
+
 export const HUGGINGFACE_MODELS: { id: string; label: string }[] = [
   { id: "mistralai/Ministral-3-3B-Instruct-2512", label: "Ministral 3 3B" },
   { id: "meta-llama/Llama-3.1-8B-Instruct", label: "Llama 3.1 8B Instruct" },

@@ -1,18 +1,26 @@
 import { requireIdentity } from "../../../../cursor/identity"
-import { DATASET_CATALOG, HUGGINGFACE_MODELS, PRESETS, TECHNIQUE_CATALOG } from "@/lib/engine/catalog"
-import { huggingFaceAccess, localVllmStatus } from "@/lib/server/runs"
+import { DATASET_CATALOG, HUGGINGFACE_MODELS, OPENAI_MODELS, PRESETS, TECHNIQUE_CATALOG } from "@/lib/engine/catalog"
+import { huggingFaceAccess, localVllmStatus, openAIAccess } from "@/lib/server/runs"
 
 export async function GET(request: Request) {
   const identity = await requireIdentity(request)
   if (identity instanceof Response) return identity
-  const [access, vllm] = await Promise.all([huggingFaceAccess(identity.sub), localVllmStatus()])
+  const [access, openai, vllm] = await Promise.all([huggingFaceAccess(identity.sub), openAIAccess(identity.sub), localVllmStatus()])
   return Response.json(
     {
       datasets: DATASET_CATALOG,
       techniques: TECHNIQUE_CATALOG,
       presets: PRESETS,
       huggingfaceModels: HUGGINGFACE_MODELS,
-      models: { huggingface: access.ready, tokenSource: access.source, vllm: vllm.up, servedModel: vllm.model },
+      openaiModels: OPENAI_MODELS,
+      models: {
+        huggingface: access.ready,
+        tokenSource: access.source,
+        openai: openai.ready,
+        openaiSource: openai.source,
+        vllm: vllm.up,
+        servedModel: vllm.model,
+      },
     },
     { headers: { "cache-control": "private, no-store" } },
   )

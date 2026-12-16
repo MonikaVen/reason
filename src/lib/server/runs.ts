@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { connection } from "next/server"
 import { DEFAULT_BUDGET, type Budget } from "../engine/core"
-import { DATASET_CATALOG, TECHNIQUE_CATALOG } from "../engine/catalog"
-import { HuggingFaceModel, VllmModel, isHuggingFaceModelId } from "../engine/demo-model"
+import { DATASET_CATALOG, OPENAI_MODELS, TECHNIQUE_CATALOG } from "../engine/catalog"
+import { HuggingFaceModel, OpenAIModel, VllmModel, isHuggingFaceModelId, isOpenAIModelId } from "../engine/demo-model"
 import { runExperiment, type ExperimentConfig, type RunEvent, type TechniqueSelection } from "../engine/experiment"
 
 export type PublicRunEvent = RunEvent
@@ -21,10 +21,12 @@ const store = globalThis as unknown as {
   __reasonRuns?: Map<string, RunRecord>
   __reasonStarts?: { owner: string; at: number }[]
   __reasonTokens?: Map<string, string>
+  __reasonOpenAITokens?: Map<string, string>
 }
 const runs = (store.__reasonRuns ??= new Map<string, RunRecord>())
 const starts = (store.__reasonStarts ??= [])
 const viewerTokens = (store.__reasonTokens ??= new Map<string, string>())
+const openaiTokens = (store.__reasonOpenAITokens ??= new Map<string, string>())
 
 const MAX_STARTS_PER_HOUR = 30
 const MAX_STARTS_PER_DAY = 100
@@ -40,8 +42,9 @@ export type RunRequest = {
   seed: number
   budget: Partial<Budget>
   curriculum: boolean
-  model: "huggingface" | "vllm"
+  model: "huggingface" | "openai" | "vllm"
   huggingfaceModel?: string
+  openaiModel?: string
 }
 
 export const LOCAL_VLLM_URL = "http://127.0.0.1:8000/v1"
@@ -61,7 +64,7 @@ export async function localVllmStatus(): Promise<{ up: boolean; model: string | 
 export function parseRunRequest(body: unknown): RunRequest {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected a configuration object.")
   const record = body as Record<string, unknown>
-  if ("baseUrl" in record || "url" in record || "apiKey" in record || "modelName" in record || "host" in record || "token" in record || "hfToken" in record) {
+  if ("baseUrl" in record || "url" in record || "apiKey" in record || "modelName" in record || "host" in record || "token" in record || "hfToken" in record || "openaiKey" in record) {
     throw new Error("The model endpoint and token stay on the server.")
   }
   const datasets = Array.isArray(record.datasets) ? record.datasets : []
@@ -97,13 +100,18 @@ export function parseRunRequest(body: unknown): RunRequest {
   })
   const episodes = parsedDatasets.reduce((sum, dataset) => sum + dataset.limit, 0) * parsedTechniques.length
   if (episodes > MAX_EPISODES) throw new Error("That selection is above 32 episodes. Lower the sample or turn a technique off.")
-  if (record.model !== "huggingface" && record.model !== "vllm") {
-    throw new Error("Choose a Hugging Face model or local vLLM.")
+  if (record.model !== "huggingface" && record.model !== "openai" && record.model !== "vllm") {
+    throw new Error("Choose Hugging Face, OpenAI, or local vLLM.")
   }
   const model = record.model
   const huggingfaceModel = typeof record.huggingfaceModel === "string" ? record.huggingfaceModel.trim() : ""
+  const openaiModel = typeof record.openaiModel === "string" ? record.openaiModel.trim() : ""
+  const openaiIds = new Set(OPENAI_MODELS.map((item) => item.id))
   if (model === "huggingface" && !isHuggingFaceModelId(huggingfaceModel)) {
     throw new Error("Choose a Hugging Face model id such as Qwen/Qwen2.5-7B-Instruct.")
+  }
+  if (model === "openai" && (!isOpenAIModelId(openaiModel) || !openaiIds.has(openaiModel))) {
+    throw new Error("Choose an OpenAI model such as gpt-6-luna.")
   }
   const seed = clamp(Number(record.seed ?? 7), 1, 99999)
   const budgetInput = record.budget && typeof record.budget === "object" ? (record.budget as Record<string, unknown>) : {}
@@ -123,6 +131,7 @@ export function parseRunRequest(body: unknown): RunRequest {
     curriculum: record.curriculum === true,
     model,
     huggingfaceModel: model === "huggingface" ? huggingfaceModel : undefined,
+    openaiModel: model === "openai" ? openaiModel : undefined,
   }
 }
 
@@ -136,6 +145,11 @@ export function rememberHuggingFaceToken(owner: string, token: string) {
   else viewerTokens.delete(owner)
 }
 
+export function rememberOpenAIToken(owner: string, token: string) {
+  if (token) openaiTokens.set(owner, token)
+  else openaiTokens.delete(owner)
+}
+
 export async function huggingFaceAccess(owner: string): Promise<{ ready: boolean; source: "settings" | "app" | "none" }> {
   await connection()
   if (viewerTokens.has(owner)) return { ready: true, source: "settings" }
@@ -143,9 +157,17 @@ export async function huggingFaceAccess(owner: string): Promise<{ ready: boolean
   return { ready: false, source: "none" }
 }
 
+export async function openAIAccess(owner: string): Promise<{ ready: boolean; source: "settings" | "app" | "none" }> {
+  await connection()
+  if (openaiTokens.has(owner)) return { ready: true, source: "settings" }
+  if (process.env.OPENAI_API_KEY) return { ready: true, source: "app" }
+  return { ready: false, source: "none" }
+}
+
 export async function startRun(request: RunRequest, owner: string) {
   await connection()
   const huggingFaceToken = viewerTokens.get(owner) || process.env.HF_TOKEN || ""
+  const openAIToken = openaiTokens.get(owner) || process.env.OPENAI_API_KEY || ""
   const servedModel = request.model === "vllm" ? (await localVllmStatus()).model : null
   if (request.model === "vllm" && !servedModel) {
     throw new Error("Local vLLM is not running. Select models in models.txt and run npm run startup.")
@@ -156,12 +178,18 @@ export async function startRun(request: RunRequest, owner: string) {
   if (request.model === "huggingface" && !request.huggingfaceModel) {
     throw new Error("Choose a Hugging Face model id such as Qwen/Qwen2.5-7B-Instruct.")
   }
+  if (request.model === "openai" && !openAIToken) {
+    throw new Error("OpenAI is not configured. Save a key under OpenAI API key, or set OPENAI_API_KEY for the app.")
+  }
+  if (request.model === "openai" && !request.openaiModel) {
+    throw new Error("Choose an OpenAI model such as gpt-6-luna.")
+  }
   prune()
   const running = [...runs.values()].filter((run) => run.owner === owner && run.status === "running").length
   if (running >= 2) {
     throw new Error("Two runs are already in progress.")
   }
-  if (request.model === "huggingface") reserveStart(owner)
+  if (request.model === "huggingface" || request.model === "openai") reserveStart(owner)
   const id = randomUUID()
   let stopped = false
   const record: RunRecord = {
@@ -186,9 +214,12 @@ export async function startRun(request: RunRequest, owner: string) {
   }
   void (async () => {
     try {
-      const languageModel = servedModel
-        ? new VllmModel(LOCAL_VLLM_URL, servedModel)
-        : new HuggingFaceModel(request.huggingfaceModel!, huggingFaceToken)
+      const languageModel =
+        request.model === "vllm"
+          ? new VllmModel(LOCAL_VLLM_URL, servedModel!)
+          : request.model === "openai"
+            ? new OpenAIModel(request.openaiModel!, openAIToken)
+            : new HuggingFaceModel(request.huggingfaceModel!, huggingFaceToken)
       for await (const event of runExperiment(config, languageModel, () => stopped)) {
         publish(record, event)
         if (event.type === "error") record.status = "error"

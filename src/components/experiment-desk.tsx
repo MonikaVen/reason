@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
-import { DATASET_CATALOG, HUGGINGFACE_MODELS, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
+import { DATASET_CATALOG, HUGGINGFACE_MODELS, OPENAI_MODELS, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
 import type { EpisodeRow, SummaryRow, Tick } from "@/lib/engine/experiment"
 import { plotsSvg } from "@/lib/engine/plots"
 
@@ -22,6 +22,15 @@ type Live = {
 }
 type Skipped = { dataset: string; technique: string; reason: string }
 type TokenSource = "settings" | "app" | "none"
+type Solver = "huggingface" | "openai" | "vllm"
+type Availability = {
+  huggingface: boolean
+  openai: boolean
+  vllm: boolean
+  servedModel: string | null
+  tokenSource: TokenSource
+  openaiSource: TokenSource
+}
 type Mark = "up" | "down"
 type RunEvent =
   | { type: "started"; planned: number; skipped: Skipped[] }
@@ -40,6 +49,31 @@ const defaultParams = Object.fromEntries(
   ]),
 )
 
+function readAvailability(models: Partial<Availability>): Availability {
+  return {
+    huggingface: Boolean(models.huggingface),
+    openai: Boolean(models.openai),
+    vllm: Boolean(models.vllm),
+    servedModel: models.servedModel ?? null,
+    tokenSource: models.tokenSource ?? "none",
+    openaiSource: models.openaiSource ?? "none",
+  }
+}
+
+function solverReady(model: Solver, available: Availability) {
+  if (model === "huggingface") return available.huggingface
+  if (model === "openai") return available.openai
+  return available.vllm
+}
+
+function keepSolver(current: Solver, available: Availability): Solver {
+  if (solverReady(current, available)) return current
+  if (available.huggingface) return "huggingface"
+  if (available.openai) return "openai"
+  if (available.vllm) return "vllm"
+  return "huggingface"
+}
+
 export function ExperimentDesk() {
   const [datasets, setDatasets] = useState<string[]>(["words"])
   const [techniques, setTechniques] = useState<string[]>(["direct", "chain_of_thought", "self_consistency", "reflexion"])
@@ -48,11 +82,14 @@ export function ExperimentDesk() {
   const [seed, setSeed] = useState(7)
   const [calls, setCalls] = useState(16)
   const [curriculum, setCurriculum] = useState(false)
-  const [model, setModel] = useState<"huggingface" | "vllm">("huggingface")
+  const [model, setModel] = useState<Solver>("huggingface")
   const [hfModel, setHfModel] = useState("meta-llama/Llama-3.1-8B-Instruct")
-  const [available, setAvailable] = useState({ huggingface: false, vllm: false, servedModel: null as string | null, tokenSource: "none" as TokenSource })
+  const [openaiModel, setOpenaiModel] = useState(OPENAI_MODELS[0].id)
+  const [available, setAvailable] = useState<Availability>({ huggingface: false, openai: false, vllm: false, servedModel: null, tokenSource: "none", openaiSource: "none" })
   const [tokenDraft, setTokenDraft] = useState("")
   const [tokenNote, setTokenNote] = useState<string | null>(null)
+  const [openaiDraft, setOpenaiDraft] = useState("")
+  const [openaiNote, setOpenaiNote] = useState<string | null>(null)
   const [episodes, setEpisodes] = useState<EpisodeRow[]>([])
   const [marks, setMarks] = useState<Record<number, Mark>>({})
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
@@ -73,18 +110,13 @@ export function ExperimentDesk() {
     async function loadCatalog() {
       try {
         const response = await fetch("/api/catalog")
-        const body = (await response.json()) as { models: { huggingface: boolean; vllm: boolean; servedModel: string | null; tokenSource?: TokenSource } }
+        const body = (await response.json()) as { models: Partial<Availability> }
         if (cancelled) return
-        setAvailable({ ...body.models, tokenSource: body.models.tokenSource ?? "none" })
-        setModel((current) => {
-          if (current === "huggingface" && body.models.huggingface) return current
-          if (current === "vllm" && body.models.vllm) return current
-          if (body.models.huggingface) return "huggingface"
-          if (body.models.vllm) return "vllm"
-          return "huggingface"
-        })
+        const next = readAvailability(body.models)
+        setAvailable(next)
+        setModel((current) => keepSolver(current, next))
       } catch {
-        if (!cancelled) setAvailable({ huggingface: false, vllm: false, servedModel: null, tokenSource: "none" })
+        if (!cancelled) setAvailable(readAvailability({}))
       }
     }
     void loadCatalog()
@@ -113,24 +145,30 @@ export function ExperimentDesk() {
     })
   }
 
-  async function saveToken(next: string) {
-    setTokenNote(null)
+  async function saveToken(provider: "huggingface" | "openai", next: string) {
+    if (provider === "openai") setOpenaiNote(null)
+    else setTokenNote(null)
     const response = await fetch("/api/token", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: next }),
+      body: JSON.stringify({ provider, token: next }),
     })
     const body = (await response.json()) as { saved?: boolean; error?: string }
-    if (!response.ok) {
-      setTokenNote(body.error ?? "The token was not saved.")
-      return
+    const note = !response.ok ? (body.error ?? "The key was not saved.") : body.saved ? "Saved on the server. It is not shown again." : "Cleared the key saved in this desk."
+    if (provider === "openai") {
+      if (response.ok) setOpenaiDraft("")
+      setOpenaiNote(note)
+    } else {
+      if (response.ok) setTokenDraft("")
+      setTokenNote(note)
     }
-    setTokenDraft("")
-    setTokenNote(body.saved ? "Saved on the server. It is not shown again." : "Cleared the token saved in this desk.")
+    if (!response.ok) return
     const catalog = await fetch("/api/catalog")
     if (catalog.ok) {
-      const payload = (await catalog.json()) as { models: { huggingface: boolean; vllm: boolean; servedModel: string | null; tokenSource?: TokenSource } }
-      setAvailable({ ...payload.models, tokenSource: payload.models.tokenSource ?? "none" })
+      const payload = (await catalog.json()) as { models: Partial<Availability> }
+      const nextAvailability = readAvailability(payload.models)
+      setAvailable(nextAvailability)
+      setModel((current) => keepSolver(current, nextAvailability))
     }
   }
   const episodeLabel = planned ? `${Math.min(doneCount + (running && live ? 1 : 0), planned)} / ${planned}` : "Not started"
@@ -180,6 +218,7 @@ export function ExperimentDesk() {
         curriculum,
         model,
         huggingfaceModel: model === "huggingface" ? hfModel : undefined,
+        openaiModel: model === "openai" ? openaiModel : undefined,
         budget: { maxLlmCalls: calls, maxIterations: calls },
       }),
     })
@@ -268,7 +307,9 @@ export function ExperimentDesk() {
       <p className="rounded-md border border-[#e2c7a4] bg-[#f8ecdc] px-3 py-2 text-sm text-[#5c4030]">
         {model === "vllm"
           ? `Local vLLM is serving ${available.servedModel ?? "the current model"}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`
-          : `Hugging Face model ${hfModel}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`}
+          : model === "openai"
+            ? `OpenAI model ${openaiModel}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`
+            : `Hugging Face model ${hfModel}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`}
       </p>
 
       <div className="grid items-start gap-4 lg:grid-cols-[320px_minmax(0,1fr)_300px]">
@@ -335,7 +376,7 @@ export function ExperimentDesk() {
                 </label>
               ) : null}
               <div className="space-y-2 rounded-md border border-border px-3 py-2">
-                <Label htmlFor="hf-token">API key</Label>
+                <Label htmlFor="hf-token">Hugging Face token</Label>
                 <p className="text-xs text-muted-foreground">
                   Hugging Face access token. It is sent once to this desk and kept on the server until restart. It is not shown again. A token that should stay is{" "}
                   <a className="underline" href="https://cursor.com/dashboard/apps/security/secrets" target="_blank" rel="noreferrer">
@@ -358,14 +399,77 @@ export function ExperimentDesk() {
                   onChange={(event) => setTokenDraft(event.target.value)}
                 />
                 <div className="flex gap-2">
-                  <Button type="button" size="sm" disabled={running || tokenDraft.trim().length === 0} onClick={() => void saveToken(tokenDraft.trim())}>
+                  <Button type="button" size="sm" disabled={running || tokenDraft.trim().length === 0} onClick={() => void saveToken("huggingface", tokenDraft.trim())}>
                     Save key
                   </Button>
-                  <Button type="button" size="sm" variant="outline" disabled={running || available.tokenSource !== "settings"} onClick={() => void saveToken("")}>
+                  <Button type="button" size="sm" variant="outline" disabled={running || available.tokenSource !== "settings"} onClick={() => void saveToken("huggingface", "")}>
                     Clear saved key
                   </Button>
                 </div>
                 {tokenNote ? <p className="text-xs text-muted-foreground">{tokenNote}</p> : null}
+              </div>
+              <label className="flex items-start gap-2">
+                <input type="radio" name="model" className="mt-1" checked={model === "openai"} disabled={!available.openai || running} onChange={() => setModel("openai")} />
+                <span>
+                  OpenAI
+                  <span className="block text-xs text-muted-foreground">
+                    {available.openaiSource === "settings"
+                      ? "Using the key saved below."
+                      : available.openaiSource === "app"
+                        ? "Using the key saved for this app."
+                        : "Not configured. Save an OpenAI API key."}
+                  </span>
+                </span>
+              </label>
+              {model === "openai" ? (
+                <label className="ml-6 text-xs">
+                  Model
+                  <select
+                    className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1"
+                    disabled={running || !available.openai}
+                    value={openaiModel}
+                    onChange={(event) => setOpenaiModel(event.target.value)}
+                  >
+                    {OPENAI_MODELS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <div className="space-y-2 rounded-md border border-border px-3 py-2">
+                <Label htmlFor="openai-key">OpenAI API key</Label>
+                <p className="text-xs text-muted-foreground">
+                  Sent once to this desk and kept on the server until restart. It is not shown again. A key that should stay is{" "}
+                  <a className="underline" href="https://cursor.com/dashboard/apps/security/secrets" target="_blank" rel="noreferrer">
+                    OPENAI_API_KEY in App Secrets
+                  </a>
+                  , created at{" "}
+                  <a className="underline" href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">
+                    OpenAI
+                  </a>
+                  .
+                </p>
+                <Input
+                  id="openai-key"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="sk-..."
+                  value={openaiDraft}
+                  disabled={running}
+                  onChange={(event) => setOpenaiDraft(event.target.value)}
+                />
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" disabled={running || openaiDraft.trim().length === 0} onClick={() => void saveToken("openai", openaiDraft.trim())}>
+                    Save key
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={running || available.openaiSource !== "settings"} onClick={() => void saveToken("openai", "")}>
+                    Clear saved key
+                  </Button>
+                </div>
+                {openaiNote ? <p className="text-xs text-muted-foreground">{openaiNote}</p> : null}
               </div>
               <label className="flex items-start gap-2">
                 <input type="radio" name="model" className="mt-1" checked={model === "vllm"} disabled={!available.vllm || running} onChange={() => setModel("vllm")} />
@@ -384,7 +488,7 @@ export function ExperimentDesk() {
             <Button
               type="button"
               className="flex-1"
-              disabled={running || datasets.length === 0 || techniques.length === 0 || (model === "huggingface" ? !available.huggingface : !available.vllm)}
+              disabled={running || datasets.length === 0 || techniques.length === 0 || !solverReady(model, available)}
               onClick={run}
             >
               {running ? "Running" : "Run comparison"}

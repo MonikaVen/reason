@@ -18,6 +18,13 @@ export function isHuggingFaceModelId(value: string) {
 }
 
 export const HUGGINGFACE_CHAT_URL = "https://router.huggingface.co/v1/chat/completions"
+export const OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+
+/** An OpenAI chat model id. Never a URL. */
+export function isOpenAIModelId(value: string) {
+  if (value.includes("..") || value.includes("://") || value.includes("/") || value.includes("@") || value.includes(" ") || value.includes("\\")) return false
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(value)
+}
 
 export class HuggingFaceModel implements LanguageModel {
   constructor(
@@ -48,6 +55,49 @@ export class HuggingFaceModel implements LanguageModel {
       const detail = await response.text()
       const message = detail.replace(/\s+/g, " ").slice(0, 180)
       throw new Error(message ? `Hugging Face request failed (${response.status}): ${message}` : `Hugging Face request failed (${response.status}).`)
+    }
+    const body = (await response.json()) as {
+      choices?: { message?: { content?: string }; finish_reason?: string }[]
+      usage?: { prompt_tokens?: number; completion_tokens?: number }
+    }
+    return {
+      text: body.choices?.[0]?.message?.content ?? "",
+      inputTokens: body.usage?.prompt_tokens ?? null,
+      outputTokens: body.usage?.completion_tokens ?? null,
+      finishReason: body.choices?.[0]?.finish_reason ?? null,
+    }
+  }
+}
+
+export class OpenAIModel implements LanguageModel {
+  constructor(
+    private readonly model: string,
+    private readonly token: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+  async generate(messages: { role: string; content: string }[], options: GenerateOptions): Promise<ModelResponse> {
+    if (!isOpenAIModelId(this.model)) throw new Error("Choose an OpenAI model such as gpt-6-luna.")
+    if (!this.token) throw new Error("OpenAI is not configured.")
+    const response = await this.fetchImpl(OPENAI_CHAT_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${this.token}`,
+      },
+      body: JSON.stringify({
+        model: this.model,
+        messages,
+        max_tokens: options.maxTokens,
+        temperature: options.temperature,
+        seed: options.seed ?? undefined,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(120000),
+    })
+    if (!response.ok) {
+      const detail = await response.text()
+      const message = detail.replace(/sk-[A-Za-z0-9_\-]+/g, "[key]").replace(/\s+/g, " ").slice(0, 180)
+      throw new Error(message ? `OpenAI request failed (${response.status}): ${message}` : `OpenAI request failed (${response.status}).`)
     }
     const body = (await response.json()) as {
       choices?: { message?: { content?: string }; finish_reason?: string }[]

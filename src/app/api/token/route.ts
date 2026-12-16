@@ -1,7 +1,8 @@
 import { requireIdentity } from "../../../../cursor/identity"
 import { isHuggingFaceAccessToken } from "@/lib/hf-token"
 import { readLimitedJson, refusesCrossSite } from "@/lib/http"
-import { rememberHuggingFaceToken } from "@/lib/server/runs"
+import { isOpenAIAccessToken } from "@/lib/openai-token"
+import { rememberHuggingFaceToken, rememberOpenAIToken } from "@/lib/server/runs"
 
 export async function POST(request: Request) {
   if (refusesCrossSite(request)) return Response.json({ error: "Cross-site request refused." }, { status: 403 })
@@ -13,10 +14,19 @@ export async function POST(request: Request) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return Response.json({ error: "Send a token." }, { status: 400 })
   }
-  const token = typeof (body as { token?: unknown }).token === "string" ? (body as { token: string }).token.trim() : ""
-  if (token && !isHuggingFaceAccessToken(token)) {
-    return Response.json({ error: "Paste a Hugging Face access token (it starts with hf_)." }, { status: 400, headers: { "cache-control": "private, no-store" } })
+  const record = body as { token?: unknown; provider?: unknown }
+  const token = typeof record.token === "string" ? record.token.trim() : ""
+  const provider = record.provider === "openai" ? "openai" : "huggingface"
+  if (provider === "openai") {
+    if (token && !isOpenAIAccessToken(token)) {
+      return Response.json({ error: "Paste an OpenAI API key (it starts with sk-)." }, { status: 400, headers: { "cache-control": "private, no-store" } })
+    }
+    rememberOpenAIToken(identity.sub, token)
+  } else {
+    if (token && !isHuggingFaceAccessToken(token)) {
+      return Response.json({ error: "Paste a Hugging Face access token (it starts with hf_)." }, { status: 400, headers: { "cache-control": "private, no-store" } })
+    }
+    rememberHuggingFaceToken(identity.sub, token)
   }
-  rememberHuggingFaceToken(identity.sub, token)
-  return Response.json({ saved: token.length > 0 }, { headers: { "cache-control": "private, no-store" } })
+  return Response.json({ saved: token.length > 0, provider }, { headers: { "cache-control": "private, no-store" } })
 }

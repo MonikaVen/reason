@@ -14,7 +14,9 @@ npm run dev
 
 Open the local dev server, pick a preset (Arithmetic, Search, Tools, Belief, or Planning), choose a Hugging Face model, and press **Run comparison**.
 
-Set the Hugging Face token under **API key** in the desk, or set `HF_TOKEN` for the app from a token at [Hugging Face access tokens](https://huggingface.co/settings/tokens) with permission to call Inference Providers. A key saved in the desk stays on the server until restart and is not shown again. The desk sends chat requests to `https://router.huggingface.co/v1` for the model you select. It does not accept a model URL.
+Set the Hugging Face token under **Hugging Face token** in the desk, or set `HF_TOKEN` for the app from a token at [Hugging Face access tokens](https://huggingface.co/settings/tokens) with permission to call Inference Providers. A key saved in the desk stays on the server until restart and is not shown again. The desk sends chat requests to `https://router.huggingface.co/v1` for the model you select. It does not accept a model URL.
+
+OpenAI is a third solver. Save a key under **OpenAI API key**, or set `OPENAI_API_KEY` for the app from a key at [OpenAI API keys](https://platform.openai.com/api-keys). The desk calls `https://api.openai.com/v1/chat/completions` for GPT-6 Luna, Terra, Sol, or Astra. It does not accept an API host.
 
 After an answer lands, use the thumbs to mark it correct or incorrect. That label is yours. The automatic grade stays beside it.
 
