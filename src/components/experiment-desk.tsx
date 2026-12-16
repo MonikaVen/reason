@@ -9,7 +9,8 @@ import { Switch } from "@/components/ui/switch"
 import { DATASET_CATALOG, HUGGINGFACE_MODELS, OPENAI_MODELS, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
 import type { EpisodeRow, StepView, SummaryRow, Tick } from "@/lib/engine/experiment"
 import { accuracyPoints, layoutAccuracyPlot, type AccuracyPoint } from "@/lib/engine/plots"
-import { emptyTrace, finalizeTrace, type TraceDraft } from "@/lib/engine/trace"
+import { appendExperimentRun, experimentDocument, newExperimentId, type ExperimentRecord } from "@/lib/engine/experiment-log"
+import { emptyTrace, type TraceDraft } from "@/lib/engine/trace"
 
 type Live = {
   index: number
@@ -92,7 +93,8 @@ export function ExperimentDesk() {
   const [openaiNote, setOpenaiNote] = useState<string | null>(null)
   const [episodes, setEpisodes] = useState<EpisodeRow[]>([])
   const [marks, setMarks] = useState<Record<number, Mark>>({})
-  const [comparisons, setComparisons] = useState<{ model: string; rows: SummaryRow[] }[]>([])
+  const [experiments, setExperiments] = useState<ExperimentRecord[]>([])
+  const [experimentId, setExperimentId] = useState("")
   const [trace, setTrace] = useState<TraceDraft>({ model: "", startedAt: "", finishedAt: null, episodes: [] })
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
   const [planned, setPlanned] = useState(0)
@@ -108,6 +110,8 @@ export function ExperimentDesk() {
   const summaryRef = useRef<SummaryRow[]>([])
   const modelRef = useRef("")
   const savedRun = useRef(false)
+  const traceRef = useRef<TraceDraft>({ model: "", startedAt: "", finishedAt: null, episodes: [] })
+  const experimentIdRef = useRef("")
   const endRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -137,9 +141,23 @@ export function ExperimentDesk() {
     endRef.current?.scrollIntoView({ block: "nearest" })
   }, [live?.steps.length, live?.grade?.status])
 
+  useEffect(() => {
+    setExperimentId((current) => current || newExperimentId())
+  }, [])
+
+  useEffect(() => {
+    if (!experimentId) return
+    experimentIdRef.current = experimentId
+    setExperiments((current) => (current.some((item) => item.id === experimentId) ? current : [...current, { id: experimentId, runs: [] }]))
+  }, [experimentId])
+
   const running = phase === "running"
-  const chartRuns = phase === "running" && summary.length > 0 ? [...comparisons, { model: modelRef.current, rows: summary }] : comparisons
-  const points = useMemo(() => accuracyPoints(chartRuns), [chartRuns])
+  const activeRuns = experiments.find((item) => item.id === experimentId)?.runs ?? []
+  const points = useMemo(() => {
+    const saved = activeRuns.map((run) => ({ model: run.model, rows: run.summary }))
+    const liveRun = phase === "running" && summary.length > 0 ? [{ model: modelRef.current, rows: summary }] : []
+    return accuracyPoints([...saved, ...liveRun])
+  }, [activeRuns, phase, summary])
   const markedCorrect = episodes.filter((row) => marks[row.index] === "up").length
   const markedIncorrect = episodes.filter((row) => marks[row.index] === "down").length
 
@@ -149,12 +167,66 @@ export function ExperimentDesk() {
     return HUGGINGFACE_MODELS.find((item) => item.id === hfModel)?.label ?? hfModel
   }
 
+  function writeTrace(update: (current: TraceDraft) => TraceDraft) {
+    const next = update(traceRef.current)
+    traceRef.current = next
+    setTrace(next)
+  }
+
   function commitComparison() {
     if (savedRun.current || summaryRef.current.length === 0) return
     savedRun.current = true
-    const rows = summaryRef.current
-    const modelName = modelRef.current
-    setComparisons((current) => [...current, { model: modelName, rows }])
+    const run = { model: modelRef.current, summary: summaryRef.current, trace: traceRef.current }
+    const id = experimentIdRef.current
+    setExperiments((current) => appendExperimentRun(current, id, run))
+  }
+
+  function clearView() {
+    const blank: TraceDraft = { model: "", startedAt: "", finishedAt: null, episodes: [] }
+    traceRef.current = blank
+    setTrace(blank)
+    setSummary([])
+    setTicks([])
+    setEpisodes([])
+    setLive(null)
+    setMarks({})
+    setDoneCount(0)
+    setPlanned(0)
+    setSkipped([])
+    setHeldBack(0)
+    setError(null)
+    setPhase("idle")
+  }
+
+  function openExperiment(id: string) {
+    if (running || id === experimentId) return
+    setExperimentId(id)
+    const last = experiments.find((item) => item.id === id)?.runs.at(-1)
+    if (!last) {
+      clearView()
+      return
+    }
+    traceRef.current = last.trace
+    setTrace(last.trace)
+    setSummary(last.summary)
+    setTicks(ticksFor(last.trace))
+    setEpisodes(rowsFor(last.trace))
+    setLive(liveFor(last.trace))
+    setMarks({})
+    setDoneCount(last.trace.episodes.length)
+    setPlanned(last.trace.episodes.length)
+    setSkipped([])
+    setHeldBack(0)
+    setError(null)
+    setPhase("done")
+  }
+
+  function startExperiment() {
+    if (running) return
+    const id = newExperimentId()
+    setExperiments((current) => (current.some((item) => item.id === id) ? current : [...current, { id, runs: [] }]))
+    setExperimentId(id)
+    clearView()
   }
 
   function markAnswer(index: number, value: Mark) {
@@ -223,7 +295,9 @@ export function ExperimentDesk() {
     savedRun.current = false
     summaryRef.current = []
     modelRef.current = solverLabel()
-    setTrace(emptyTrace(modelRef.current))
+    const draft = emptyTrace(modelRef.current)
+    traceRef.current = draft
+    setTrace(draft)
     setPhase("running")
     const response = await fetch("/api/experiments", {
       method: "POST",
@@ -253,10 +327,10 @@ export function ExperimentDesk() {
       if (event.type === "started") {
         setPlanned(event.planned)
         setSkipped(event.skipped)
-        if (event.at) setTrace((current) => ({ ...current, startedAt: event.at ?? current.startedAt }))
+        if (event.at) writeTrace((current) => ({ ...current, startedAt: event.at ?? current.startedAt }))
       } else if (event.type === "episode_started") {
         setLive({ ...event, steps: [] })
-        setTrace((current) => ({
+        writeTrace((current) => ({
           ...current,
           episodes: [
             ...current.episodes.filter((episode) => episode.index !== event.index),
@@ -280,7 +354,7 @@ export function ExperimentDesk() {
         }))
       } else if (event.type === "step") {
         setLive((current) => (current && current.index === event.index ? { ...current, steps: [...current.steps, event.step] } : current))
-        setTrace((current) => ({
+        writeTrace((current) => ({
           ...current,
           episodes: current.episodes.map((episode) =>
             episode.index === event.index ? { ...episode, steps: [...episode.steps, event.step] } : episode,
@@ -290,7 +364,7 @@ export function ExperimentDesk() {
         setTicks(event.ticks)
       } else if (event.type === "episode") {
         setEpisodes((current) => [...current.filter((row) => row.index !== event.row.index), event.row])
-        setTrace((current) => ({
+        writeTrace((current) => ({
           ...current,
           episodes: current.episodes.map((episode) =>
             episode.index === event.row.index
@@ -326,14 +400,14 @@ export function ExperimentDesk() {
         setSummary(event.rows)
       } else if (event.type === "done") {
         setHeldBack(event.heldBack)
-        setTrace((current) => ({ ...current, finishedAt: event.at ?? new Date().toISOString() }))
+        writeTrace((current) => ({ ...current, finishedAt: event.at ?? new Date().toISOString() }))
         commitComparison()
         setPhase("done")
         source.current = null
         events.close()
       } else if (event.type === "error") {
         setError(event.message)
-        setTrace((current) => ({ ...current, finishedAt: current.finishedAt ?? new Date().toISOString() }))
+        writeTrace((current) => ({ ...current, finishedAt: current.finishedAt ?? new Date().toISOString() }))
         commitComparison()
         setPhase("error")
         source.current = null
@@ -391,6 +465,28 @@ export function ExperimentDesk() {
                 </Button>
               ))}
             </div>
+          </div>
+          <div>
+            <Label htmlFor="experiment">Experiment</Label>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <select
+                id="experiment"
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+                disabled={running || experiments.length === 0}
+                value={experimentId}
+                onChange={(event) => openExperiment(event.target.value)}
+              >
+                {experiments.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.id} · {item.runs.length} {item.runs.length === 1 ? "model" : "models"}
+                  </option>
+                ))}
+              </select>
+              <Button type="button" variant="outline" size="sm" disabled={running} onClick={startExperiment}>
+                New experiment
+              </Button>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">Models run under this id share one accuracy graph. The trace for each experiment stays with that id.</p>
           </div>
           <div className="space-y-3">
             <div>
@@ -691,7 +787,19 @@ export function ExperimentDesk() {
           ) : null}
         </section>
 
-        <Plots summary={summary} ticks={ticks} points={points} trace={trace} onClearModels={() => setComparisons([])} />
+        <Plots
+          summary={summary}
+          ticks={ticks}
+          points={points}
+          experimentId={experimentId}
+          traceReady={activeRuns.some((run) => run.trace.episodes.length > 0) || trace.episodes.length > 0}
+          onExportTrace={() => {
+            const saved = experiments.find((item) => item.id === experimentId)?.runs ?? []
+            const runs = phase === "running" && trace.episodes.length > 0 ? [...saved, { model: modelRef.current || trace.model, summary, trace }] : saved
+            downloadFile(`reason-ctrl-${experimentId || "experiment"}.json`, JSON.stringify(experimentDocument({ id: experimentId, runs }), null, 2), "application/json")
+          }}
+          onClearModels={() => setExperiments((current) => current.map((item) => (item.id === experimentId ? { ...item, runs: [] } : item)))}
+        />
       </div>
     </main>
   )
@@ -768,7 +876,7 @@ function GradeStamp({ grade, mark, onMark }: { grade: NonNullable<Live["grade"]>
         {label} · {grade.status}
       </p>
       <p>Answer: {grade.answer ?? "—"}</p>
-      <p className="text-muted-foreground">Reference, not sent to the solver: {grade.reference}</p>
+      {grade.reference ? <p className="text-muted-foreground">Reference, not sent to the solver: {grade.reference}</p> : null}
       <AnswerThumbs mark={mark} onMark={onMark} />
     </div>
   )
@@ -787,11 +895,62 @@ function AnswerThumbs({ mark, onMark }: { mark: Mark | null; onMark: (value: Mar
   )
 }
 
-async function downloadPlots(summary: SummaryRow[], ticks: Tick[], points: AccuracyPoint[]) {
+function ticksFor(trace: TraceDraft): Tick[] {
+  const groups = new Map<string, Tick>()
+  for (const episode of trace.episodes) {
+    const tick = groups.get(episode.technique) ?? { technique: episode.technique, techniqueLabel: episode.technique, tokens: 0, calls: 0 }
+    tick.tokens += episode.inputTokens + episode.outputTokens
+    tick.calls += 1
+    groups.set(episode.technique, tick)
+  }
+  return [...groups.values()]
+}
+
+function rowsFor(trace: TraceDraft): EpisodeRow[] {
+  return trace.episodes.map((episode) => ({
+    index: episode.index,
+    dataset: episode.dataset,
+    datasetLabel: episode.dataset,
+    technique: episode.technique,
+    techniqueLabel: episode.technique,
+    taskId: episode.taskId,
+    prompt: episode.prompt,
+    answer: episode.answer,
+    reference: "",
+    correct: episode.correct,
+    method: "",
+    status: episode.status ?? "",
+    terminationReason: "",
+    inputTokens: episode.inputTokens,
+    outputTokens: episode.outputTokens,
+    llmCalls: 0,
+    toolCalls: 0,
+    iterations: 0,
+    elapsedSeconds: episode.elapsedSeconds,
+  }))
+}
+
+function liveFor(trace: TraceDraft): Live | null {
+  const episode = trace.episodes.at(-1)
+  if (!episode) return null
+  return {
+    index: episode.index,
+    dataset: episode.dataset,
+    technique: episode.technique,
+    taskId: episode.taskId,
+    prompt: episode.prompt,
+    steps: episode.steps,
+    grade: episode.status
+      ? { correct: episode.correct, answer: episode.answer, reference: "", status: episode.status }
+      : undefined,
+  }
+}
+
+async function downloadPlots(summary: SummaryRow[], ticks: Tick[], points: AccuracyPoint[], experimentId: string) {
   const response = await fetch("/api/plots", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ summary, ticks, points }),
+    body: JSON.stringify({ summary, ticks, points, experimentId }),
   })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null
@@ -820,18 +979,21 @@ function Plots({
   summary,
   ticks,
   points,
-  trace,
+  experimentId,
+  traceReady,
+  onExportTrace,
   onClearModels,
 }: {
   summary: SummaryRow[]
   ticks: Tick[]
   points: AccuracyPoint[]
-  trace: TraceDraft
+  experimentId: string
+  traceReady: boolean
+  onExportTrace: () => void
   onClearModels: () => void
 }) {
   const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
   const flash = useMemo(() => summary.reduce((sum, row) => sum + row.episodes, 0), [summary])
-  const traceReady = trace.episodes.some((episode) => episode.steps.length > 0 || episode.finishedAt)
   const [exportNote, setExportNote] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   return (
@@ -850,14 +1012,14 @@ function Plots({
             onClick={() => {
               setExporting(true)
               setExportNote(null)
-              void downloadPlots(summary, ticks, points)
+              void downloadPlots(summary, ticks, points, experimentId)
                 .catch((error: unknown) => setExportNote(error instanceof Error ? error.message : "Could not draw the plot."))
                 .finally(() => setExporting(false))
             }}
           >
             {exporting ? "Drawing" : "Export plots"}
           </Button>
-          <Button type="button" variant="outline" size="sm" disabled={!traceReady} onClick={() => downloadFile("reason-ctrl-trace.json", JSON.stringify(finalizeTrace(trace), null, 2), "application/json")}>
+          <Button type="button" variant="outline" size="sm" disabled={!traceReady} onClick={onExportTrace}>
             Export trace
           </Button>
         </div>
@@ -899,12 +1061,12 @@ function Plots({
           </p>
         ))}
       </Chart>
-      <ModelAccuracyChart points={points} onClear={onClearModels} />
+      <ModelAccuracyChart points={points} experimentId={experimentId} onClear={onClearModels} />
     </aside>
   )
 }
 
-function ModelAccuracyChart({ points, onClear }: { points: AccuracyPoint[]; onClear: () => void }) {
+function ModelAccuracyChart({ points, experimentId, onClear }: { points: AccuracyPoint[]; experimentId: string; onClear: () => void }) {
   const plot = layoutAccuracyPlot(points)
   return (
     <div>
@@ -916,7 +1078,9 @@ function ModelAccuracyChart({ points, onClear }: { points: AccuracyPoint[]; onCl
           </button>
         ) : null}
       </div>
-      <p className="mb-2 text-xs text-muted-foreground">Technique on the horizontal axis, accuracy on the vertical axis. Each model has its own color.</p>
+      <p className="mb-2 text-xs text-muted-foreground">
+        Experiment {experimentId || "…"}. Technique on the horizontal axis, accuracy on the vertical axis. Each model in this experiment has its own color.
+      </p>
       {points.length === 0 ? (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">This chart fills in after the first graded episode. Later runs keep their color.</p>
       ) : (

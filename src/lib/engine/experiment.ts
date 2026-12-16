@@ -264,6 +264,15 @@ async function driveInner(
       elapsedSeconds: result.elapsedSeconds,
     }
     rows.push(row)
+    if (!totals.has(label)) {
+      totals.set(label, {
+        technique: pair.techniqueId,
+        techniqueLabel: label,
+        tokens: result.usage.inputTokens + result.usage.outputTokens,
+        calls: result.usage.llmCalls,
+      })
+      channel.push({ type: "tick", ticks: [...totals.values()] })
+    }
     if (config.curriculum) schedulers.get(schedulerKey)?.record(grade.correct === true)
     channel.push({ type: "episode", row })
     channel.push({ type: "summary", rows: summarize(rows) })

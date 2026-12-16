@@ -67,7 +67,7 @@ const LABEL_W = 210
 const BAR_H = 10
 const ROW_H = 42
 
-export function plotCaption(summary: SummaryRow[], points: AccuracyPoint[] = []) {
+export function plotCaption(summary: SummaryRow[], points: AccuracyPoint[] = [], experimentId = "") {
   const groups = new Map<string, { datapoints: number; techniques: string[] }>()
   for (const row of summary) {
     const group = groups.get(row.dataset) ?? { datapoints: 0, techniques: [] }
@@ -81,6 +81,7 @@ export function plotCaption(summary: SummaryRow[], points: AccuracyPoint[] = [])
   })
   const models = [...new Set(points.map((point) => point.model))]
   if (models.length > 0) lines.push(`Models ${models.join(", ")}`)
+  if (experimentId) lines.unshift(`Experiment ${experimentId}`)
   return lines.join(". ")
 }
 

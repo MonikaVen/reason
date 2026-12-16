@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   const plot = readPlot(parsed.body)
   if (!plot) return Response.json({ error: "The plot data is not valid." }, { status: 400, headers: { "cache-control": "private, no-store" } })
   try {
-    const png = await renderPlot({ ...plot, caption: plotCaption(plot.summary, plot.points) || "No graded episodes yet." })
+    const png = await renderPlot({ ...plot, caption: plotCaption(plot.summary, plot.points, plot.experimentId) || "No graded episodes yet." })
     return new Response(new Uint8Array(png), {
       headers: { "content-type": "image/png", "cache-control": "private, no-store" },
     })
@@ -70,12 +70,14 @@ function renderPlot(payload: unknown) {
 
 function readPlot(body: unknown) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null
-  const record = body as { summary?: unknown; ticks?: unknown; points?: unknown }
+  const record = body as { summary?: unknown; ticks?: unknown; points?: unknown; experimentId?: unknown }
   const summary = readRows(record.summary, readSummary)
   const ticks = readRows(record.ticks, readTick)
   const points = readRows(record.points, readPoint)
   if (!summary || !ticks || !points) return null
-  return { summary, ticks, points }
+  const experimentId = clip(record.experimentId, 24)
+  if (experimentId && !/^exp-[a-z0-9]+$/.test(experimentId)) return null
+  return { summary, ticks, points, experimentId }
 }
 
 function readRows<T>(value: unknown, read: (item: unknown) => T | null) {
