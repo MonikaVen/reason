@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { executeEpisode, snapshot, restore, type Budget } from "./core"
 import { assertBundledAnswers, DATASETS } from "./datasets"
-import { HUGGINGFACE_CHAT_URL, OPENAI_CHAT_URL, HuggingFaceModel, OpenAIModel, ScriptedModel, VllmModel, isHuggingFaceModelId, isOpenAIModelId } from "./demo-model"
+import { HUGGINGFACE_CHAT_URL, OPENAI_CHAT_URL, HuggingFaceModel, OpenAIModel, ScriptedModel, VllmModel, isHuggingFaceModelId, isOpenAIModelId, openAIChatBody } from "./demo-model"
 import { summarize } from "./experiment"
 import { expressionHits24, gradeExample } from "./grade"
 import { evalExpr, Frac } from "./math"
@@ -402,6 +402,17 @@ describe("model adapters", () => {
         model: "gpt-6-luna",
       },
     ])
+  })
+
+  it("sends GPT-6 the parameters OpenAI accepts", () => {
+    const luna = openAIChatBody("gpt-6-luna", [], { maxTokens: 200, temperature: 0, seed: 7, jsonMode: false })
+    assert.equal(luna.max_completion_tokens, 200)
+    assert.equal(luna.reasoning_effort, "none")
+    assert.equal("max_tokens" in luna, false)
+    const astra = openAIChatBody("gpt-6.3-astra", [], { maxTokens: 200, temperature: 0, seed: 7, jsonMode: false })
+    assert.equal(astra.max_completion_tokens, 1024)
+    assert.equal("temperature" in astra, false)
+    assert.equal("max_tokens" in astra, false)
   })
 
   it("posts chat completions to the local vLLM server", async () => {

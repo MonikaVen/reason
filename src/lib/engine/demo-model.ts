@@ -84,14 +84,7 @@ export class OpenAIModel implements LanguageModel {
         "content-type": "application/json",
         authorization: `Bearer ${this.token}`,
       },
-      body: JSON.stringify({
-        model: this.model,
-        messages,
-        max_tokens: options.maxTokens,
-        temperature: options.temperature,
-        seed: options.seed ?? undefined,
-        stream: false,
-      }),
+      body: JSON.stringify(openAIChatBody(this.model, messages, options)),
       signal: AbortSignal.timeout(120000),
     })
     if (!response.ok) {
@@ -100,16 +93,50 @@ export class OpenAIModel implements LanguageModel {
       throw new Error(message ? `OpenAI request failed (${response.status}): ${message}` : `OpenAI request failed (${response.status}).`)
     }
     const body = (await response.json()) as {
-      choices?: { message?: { content?: string }; finish_reason?: string }[]
+      choices?: { message?: { content?: unknown }; finish_reason?: string }[]
       usage?: { prompt_tokens?: number; completion_tokens?: number }
     }
+    const choice = body.choices?.[0]
+    const text = openAIText(choice?.message?.content)
+    if (!text && choice?.finish_reason === "length") {
+      throw new Error("OpenAI used the token limit before it wrote an answer.")
+    }
     return {
-      text: body.choices?.[0]?.message?.content ?? "",
+      text,
       inputTokens: body.usage?.prompt_tokens ?? null,
       outputTokens: body.usage?.completion_tokens ?? null,
-      finishReason: body.choices?.[0]?.finish_reason ?? null,
+      finishReason: choice?.finish_reason ?? null,
     }
   }
+}
+
+/** GPT-6 rejects max_tokens, and rejects temperature unless reasoning is off. */
+export function openAIChatBody(
+  model: string,
+  messages: { role: string; content: string }[],
+  options: GenerateOptions,
+) {
+  const reasoningOff = model === "gpt-6-luna" || model === "gpt-6.1-terra"
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    max_completion_tokens: reasoningOff ? options.maxTokens : Math.max(options.maxTokens, 1024),
+    stream: false,
+  }
+  if (reasoningOff) {
+    body.reasoning_effort = "none"
+    body.temperature = options.temperature
+    if (options.seed != null) body.seed = options.seed
+  }
+  return body
+}
+
+function openAIText(content: unknown) {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .map((part) => (part && typeof part === "object" && "text" in part && typeof part.text === "string" ? part.text : ""))
+    .join("")
 }
 
 export class VllmModel implements LanguageModel {
