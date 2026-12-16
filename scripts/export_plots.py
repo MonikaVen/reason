@@ -1,4 +1,4 @@
-"""Draw the desk plots with matplotlib. Reads one JSON object on stdin and writes a PNG to stdout."""
+"""Draw one matplotlib figure. Reads JSON on stdin and writes a PNG to stdout."""
 
 import json
 import sys
@@ -8,80 +8,66 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
+
+COLORS = ["#c45c26", "#1e3f5a", "#2f6b45", "#6b3fa0", "#8a5a32", "#1f6f8a", "#8f3a2a"]
 
 
 def main() -> None:
     payload = json.load(sys.stdin)
-    summary = payload.get("summary") or []
-    ticks = payload.get("ticks") or []
-    points = payload.get("points") or []
+    points = list(payload.get("points") or [])
+    if not points:
+        points = [
+            {
+                "model": "This run",
+                "technique": row.get("techniqueLabel") or row.get("technique") or "",
+                "accuracy": row.get("accuracy"),
+            }
+            for row in payload.get("summary") or []
+            if row.get("techniqueLabel") or row.get("technique")
+        ]
     caption = str(payload.get("caption") or "No graded episodes yet.")
-    colors = ["#c45c26", "#1e3f5a", "#2f6b45", "#6b3fa0", "#8a5a32", "#1f6f8a", "#8f3a2a"]
-
-    fig, axes = plt.subplots(2, 2, figsize=(11, 8.2))
-    fig.suptitle("REASON-CTRL", fontsize=14, color="#1e3f5a")
-
-    accuracy = axes[0][0]
-    if summary:
-        labels = [f"{row.get('techniqueLabel', '')}\n{row.get('dataset', '')}" for row in summary]
-        values = [100 * _unit(row.get("accuracy")) for row in summary]
-        accuracy.bar(range(len(values)), values, color="#c45c26")
-        accuracy.set_xticks(range(len(labels)), labels, fontsize=8)
-    accuracy.set_ylim(0, 100)
-    accuracy.set_ylabel("Accuracy (%)")
-    accuracy.set_title("Accuracy")
-
-    tokens = axes[0][1]
-    if ticks:
-        labels = [str(tick.get("techniqueLabel") or tick.get("technique") or "") for tick in ticks]
-        values = [max(0, _number(tick.get("tokens"))) for tick in ticks]
-        tokens.bar(range(len(values)), values, color="#1e3f5a")
-        tokens.set_xticks(range(len(labels)), labels, fontsize=8)
-    tokens.set_ylabel("Tokens")
-    tokens.set_title("Tokens")
-
-    outcomes = axes[1][0]
-    outcomes.axis("off")
-    outcomes.set_title("Outcomes")
-    lines = []
-    for row in summary:
-        statuses = row.get("statuses") or {}
-        detail = ", ".join(f"{count} {str(name).replace('_', ' ')}" for name, count in statuses.items()) or "none"
-        lines.append(f"{row.get('techniqueLabel', '')} · {row.get('dataset', '')}: {detail}")
-    outcomes.text(0, 1, "\n".join(lines) or "Waiting for the first calculation", va="top", fontsize=9, color="#1e3f5a")
-
-    scatter = axes[1][1]
-    techniques = []
-    models = []
+    techniques: list[str] = []
+    models: list[str] = []
+    scores: dict[tuple[str, str], float] = {}
     for point in points:
         technique = str(point.get("technique") or "")
         model = str(point.get("model") or "")
+        if not technique or not model:
+            continue
         if technique not in techniques:
             techniques.append(technique)
         if model not in models:
             models.append(model)
-    for point in points:
-        technique = str(point.get("technique") or "")
-        model = str(point.get("model") or "")
-        x = techniques.index(technique) if technique in techniques else 0
-        model_index = models.index(model) if model in models else 0
-        jitter = (model_index - (len(models) - 1) / 2) * 0.12
-        scatter.scatter(x + jitter, 100 * _unit(point.get("accuracy")), s=60, color=colors[model_index % len(colors)], label=model, zorder=3)
-    if techniques:
-        scatter.set_xticks(range(len(techniques)), techniques, fontsize=8)
-    scatter.set_ylim(-4, 108)
-    scatter.set_ylabel("Accuracy (%)")
-    scatter.set_xlabel("Technique")
-    scatter.set_title("Accuracy by model")
-    handles, labels = scatter.get_legend_handles_labels()
-    unique = dict(zip(labels, handles))
-    if unique:
-        scatter.legend(unique.values(), unique.keys(), fontsize=8, frameon=False)
+        scores[(model, technique)] = _unit(point.get("accuracy"))
 
-    wrapped = "\n".join(textwrap.wrap(caption, width=120)[:6])
-    fig.text(0.5, 0.01, wrapped, ha="center", va="bottom", fontsize=8, color="#5c4030")
-    fig.tight_layout(rect=(0, 0.08, 1, 0.96))
-    fig.savefig(sys.stdout.buffer, format="png", dpi=140)
+    height = max(3.8, 1.5 + 0.42 * max(1, len(techniques)))
+    fig, ax = plt.subplots(figsize=(8.6, height))
+    fig.patch.set_facecolor("white")
+    ax.set_facecolor("white")
+    positions = np.arange(max(1, len(techniques)))
+    count = max(1, len(models))
+    bar = min(0.72, 0.8 / count)
+    for index, model in enumerate(models):
+        offset = (index - (count - 1) / 2) * bar
+        values = [100 * scores[(model, technique)] if (model, technique) in scores else np.nan for technique in techniques]
+        ax.barh(positions + offset, values, height=bar * 0.9, color=COLORS[index % len(COLORS)], label=model, zorder=3)
+    ax.set_yticks(positions, techniques or ["—"])
+    ax.set_xlabel("Accuracy (%)")
+    ax.set_xlim(0, 100)
+    ax.set_title("Accuracy by technique", loc="left", color="#1e3f5a", pad=10)
+    ax.xaxis.grid(True, color="#eee6d8", zorder=0)
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.tick_params(colors="#1e3f5a")
+    ax.invert_yaxis()
+    if models:
+        ax.legend(frameon=False, loc="center left", bbox_to_anchor=(1.02, 0.5))
+    wrapped = "\n".join(textwrap.wrap(caption, width=88)[:4])
+    fig.text(0.0, -0.02, wrapped, ha="left", va="top", fontsize=8, color="#5c4030", transform=fig.transFigure)
+    fig.tight_layout()
+    fig.savefig(sys.stdout.buffer, format="png", dpi=160, bbox_inches="tight", pad_inches=0.35)
     plt.close(fig)
 
 

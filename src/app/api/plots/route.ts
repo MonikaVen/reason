@@ -1,9 +1,13 @@
 import { spawn } from "node:child_process"
+import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { requireIdentity } from "../../../../cursor/identity"
 import { readLimitedJson, refusesCrossSite } from "@/lib/http"
-import { plotCaption, plotsSvg, type AccuracyPoint } from "@/lib/engine/plots"
+import { plotCaption, type AccuracyPoint } from "@/lib/engine/plots"
 import type { SummaryRow, Tick } from "@/lib/engine/experiment"
+
+const VENDOR = "/tmp/reason-ctrl-mpl"
+const MPLCONFIG = "/tmp/reason-ctrl-mpl-cache"
 
 const MAX_BODY = 80_000
 const MAX_ROWS = 200
@@ -18,29 +22,72 @@ export async function POST(request: Request) {
   if (!plot) return Response.json({ error: "The plot data is not valid." }, { status: 400, headers: { "cache-control": "private, no-store" } })
   const caption = plotCaption(plot.summary, plot.points, plot.experimentId) || "No graded episodes yet."
   try {
-    const png = await renderPlot({ ...plot, caption })
+    const pythonPath = await matplotlibPath()
+    const png = await renderPlot({ ...plot, caption }, pythonPath)
     return new Response(new Uint8Array(png), {
       headers: { "content-type": "image/png", "cache-control": "private, no-store" },
     })
   } catch {
-    const svg = plotsSvg(plot.summary, plot.ticks, plot.points, caption)
-    return new Response(svg, {
-      headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "private, no-store" },
-    })
+    return Response.json(
+      { error: "Matplotlib could not draw the plot." },
+      { status: 500, headers: { "cache-control": "private, no-store" } },
+    )
   }
 }
 
-function renderPlot(payload: unknown) {
+let prepared: Promise<string> | null = null
+
+function matplotlibPath() {
+  prepared ??= prepareMatplotlib().catch((error) => {
+    prepared = null
+    throw error
+  })
+  return prepared
+}
+
+async function prepareMatplotlib() {
+  if (await canImport("")) return ""
+  if (await canImport(VENDOR)) return VENDOR
+  await pipInstall(VENDOR)
+  if (await canImport(VENDOR)) return VENDOR
+  throw new Error("matplotlib missing")
+}
+
+function canImport(pythonPath: string) {
+  return runPython(["-c", "import matplotlib"], pythonPath).then(
+    () => true,
+    () => false,
+  )
+}
+
+function pipInstall(target: string) {
+  return runPython(["-m", "pip", "install", "--quiet", "--target", target, "matplotlib>=3.8,<4"], "", 180_000)
+}
+
+function renderPlot(payload: unknown, pythonPath: string) {
+  mkdirSync(MPLCONFIG, { recursive: true })
   const script = join(process.cwd(), "scripts", "export_plots.py")
+  return runPython([script], pythonPath, 20_000, JSON.stringify(payload), true)
+}
+
+function runPython(args: string[], pythonPath: string, timeoutMs = 20_000, stdin = "", expectPng = false) {
   return new Promise<Buffer>((resolve, reject) => {
-    const child = spawn("python3", [script], { stdio: ["pipe", "pipe", "pipe"] })
+    const child = spawn("python3", args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        MPLBACKEND: "Agg",
+        MPLCONFIGDIR: MPLCONFIG,
+        PYTHONPATH: pythonPath || process.env.PYTHONPATH || "",
+      },
+    })
     const out: Buffer[] = []
     const err: Buffer[] = []
     let size = 0
     const timer = setTimeout(() => {
       child.kill("SIGKILL")
       reject(new Error("matplotlib timed out"))
-    }, 8_000)
+    }, timeoutMs)
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length
       if (size > 8_000_000) {
@@ -59,14 +106,15 @@ function renderPlot(payload: unknown) {
     child.on("close", (code) => {
       clearTimeout(timer)
       const png = Buffer.concat(out)
-      if (code === 0 && png.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) {
+      const isPng = png.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+      if (code === 0 && (!expectPng || isPng)) {
         resolve(png)
         return
       }
       const detail = Buffer.concat(err).toString("utf8")
       reject(new Error(detail.includes("matplotlib") ? "matplotlib missing" : "matplotlib failed"))
     })
-    child.stdin.write(JSON.stringify(payload))
+    if (stdin) child.stdin.write(stdin)
     child.stdin.end()
   })
 }
