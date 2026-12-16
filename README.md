@@ -2,7 +2,13 @@
 
 This repository has two parts: a Python research library and an experiment desk.
 
-The library runs Direct Answer, Chain-of-Thought, and Tree-of-Thoughts against GSM8K, MATH-500, and ProofWriter. The desk configures a comparison, shows each reasoning step, and updates the plots after every graded episode. Comparisons run on a Hugging Face model or on local vLLM. Gold labels stay off the solver.
+The library runs Direct Answer, Chain-of-Thought, and Tree-of-Thoughts against GSM8K, MATH-500, and ProofWriter. The desk configures a comparison, shows each reasoning step, and updates the plots after every graded episode. Comparisons run on a Hugging Face model, an OpenAI model, or local vLLM. Gold labels stay off the solver.
+
+Desk writeups:
+
+- [Experiment design](docs/experiment-design.md)
+- [Reasoning techniques](docs/reasoning-techniques.md)
+- [Datasets](docs/datasets.md)
 
 ## Experiment desk
 
