@@ -8,12 +8,18 @@ export type ParamField = {
   default: number | string
 }
 
+export type PaperLink = {
+  citation: string
+  href: string
+}
+
 export type TechniqueMeta = {
   id: string
   label: string
   blurb: string
   capabilities: string[]
   params: ParamField[]
+  papers: PaperLink[]
 }
 
 export type DatasetMeta = {
@@ -37,7 +43,14 @@ export const DATASET_CATALOG: DatasetMeta[] = [
 ]
 
 export const TECHNIQUE_CATALOG: TechniqueMeta[] = [
-  { id: "direct", label: "Direct", blurb: "One generation and an answer extract.", capabilities: ["text"], params: [] },
+  {
+    id: "direct",
+    label: "Direct",
+    blurb: "One generation and an answer extract.",
+    capabilities: ["text"],
+    params: [],
+    papers: [{ citation: "Wei et al. 2022, standard prompting", href: "https://arxiv.org/abs/2201.11903" }],
+  },
   {
     id: "chain_of_thought",
     label: "Chain of thought",
@@ -46,6 +59,10 @@ export const TECHNIQUE_CATALOG: TechniqueMeta[] = [
     params: [
       { key: "mode", label: "Mode", kind: "select", options: ["single", "iterative"], default: "single" },
       { key: "maxSteps", label: "Steps", kind: "number", min: 1, max: 6, default: 4 },
+    ],
+    papers: [
+      { citation: "Wei et al. 2022", href: "https://arxiv.org/abs/2201.11903" },
+      { citation: "Kojima et al. 2022", href: "https://arxiv.org/abs/2205.11916" },
     ],
   },
   {
@@ -58,6 +75,7 @@ export const TECHNIQUE_CATALOG: TechniqueMeta[] = [
       { key: "branching", label: "Branches", kind: "number", min: 2, max: 4, default: 3 },
       { key: "maxDepth", label: "Depth", kind: "number", min: 1, max: 4, default: 2 },
     ],
+    papers: [{ citation: "Yao et al. 2023, tree of thoughts", href: "https://arxiv.org/abs/2305.10601" }],
   },
   {
     id: "self_consistency",
@@ -65,21 +83,123 @@ export const TECHNIQUE_CATALOG: TechniqueMeta[] = [
     blurb: "Independent samples. Ties go to the earliest majority.",
     capabilities: ["text"],
     params: [{ key: "samples", label: "Samples", kind: "number", min: 3, max: 7, default: 5 }],
+    papers: [{ citation: "Wang et al. 2023, self-consistency", href: "https://arxiv.org/abs/2203.11171" }],
   },
-  { id: "react", label: "ReAct", blurb: "Thought, tool, observation, then the next thought.", capabilities: ["text", "tools"], params: [] },
-  { id: "reflexion", label: "Reflexion", blurb: "Attempt, critique, then another attempt with that note.", capabilities: ["text"], params: [] },
-  { id: "verification", label: "Verification", blurb: "Check a claim and revise it, or abstain.", capabilities: ["text"], params: [] },
-  { id: "plan_execute", label: "Plan and execute", blurb: "A dependency-ordered plan, then the calculator.", capabilities: ["text", "tools"], params: [] },
-  { id: "debate", label: "Debate", blurb: "Separate openings, a rebuttal, then a judge.", capabilities: ["text"], params: [] },
-  { id: "hypothesis_tree", label: "Hypothesis tree", blurb: "Score competing answers and drop the inconsistent ones.", capabilities: ["text"], params: [] },
-  { id: "bayesian", label: "Bayesian update", blurb: "Posterior from the stated prior and likelihoods. No model call.", capabilities: ["probability"], params: [] },
-  { id: "astar", label: "A*", blurb: "Open set, path cost, admissible heuristic, reopening.", capabilities: ["search"], params: [] },
-  { id: "mcts", label: "MCTS", blurb: "UCT, rollout, and visit-count selection.", capabilities: ["search"], params: [{ key: "simulations", label: "Simulations", kind: "number", min: 8, max: 40, default: 16 }] },
-  { id: "htn", label: "HTN", blurb: "Decompose a compound task and backtrack when a method fails.", capabilities: ["planning"], params: [] },
-  { id: "replanning", label: "Replanning", blurb: "Drop blocked operators and search for another plan.", capabilities: ["planning"], params: [] },
-  { id: "memory", label: "Memory", blurb: "Rank notes by overlap and answer from the top one.", capabilities: ["memory"], params: [] },
-  { id: "tabular_q", label: "Tabular Q", blurb: "Train on the line world, then follow the greedy policy.", capabilities: ["learning"], params: [] },
-  { id: "cot_then_verify", label: "CoT then verify", blurb: "Chain of thought, then a verification pass on that answer.", capabilities: ["text"], params: [] },
+  {
+    id: "react",
+    label: "ReAct",
+    blurb: "Thought, tool, observation, then the next thought.",
+    capabilities: ["text", "tools"],
+    params: [],
+    papers: [{ citation: "Yao et al. 2023, ReAct", href: "https://arxiv.org/abs/2210.03629" }],
+  },
+  {
+    id: "reflexion",
+    label: "Reflexion",
+    blurb: "Attempt, critique, then another attempt with that note.",
+    capabilities: ["text"],
+    params: [],
+    papers: [{ citation: "Shinn et al. 2023", href: "https://arxiv.org/abs/2303.11366" }],
+  },
+  {
+    id: "verification",
+    label: "Verification",
+    blurb: "Check a claim and revise it, or abstain.",
+    capabilities: ["text"],
+    params: [],
+    papers: [{ citation: "Dhuliawala et al. 2023", href: "https://arxiv.org/abs/2309.11495" }],
+  },
+  {
+    id: "plan_execute",
+    label: "Plan and execute",
+    blurb: "A dependency-ordered plan, then the calculator.",
+    capabilities: ["text", "tools"],
+    params: [],
+    papers: [{ citation: "Wang et al. 2023, plan-and-solve", href: "https://arxiv.org/abs/2305.04091" }],
+  },
+  {
+    id: "debate",
+    label: "Debate",
+    blurb: "Separate openings, a rebuttal, then a judge.",
+    capabilities: ["text"],
+    params: [],
+    papers: [{ citation: "Du et al. 2023", href: "https://arxiv.org/abs/2305.14325" }],
+  },
+  {
+    id: "hypothesis_tree",
+    label: "Hypothesis tree",
+    blurb: "Score competing answers and drop the inconsistent ones.",
+    capabilities: ["text"],
+    params: [],
+    papers: [{ citation: "Jung et al. 2022", href: "https://arxiv.org/abs/2205.11822" }],
+  },
+  {
+    id: "bayesian",
+    label: "Bayesian update",
+    blurb: "Posterior from the stated prior and likelihoods. No model call.",
+    capabilities: ["probability"],
+    params: [],
+    papers: [{ citation: "Bayes 1763", href: "https://doi.org/10.1098/rstl.1763.0053" }],
+  },
+  {
+    id: "astar",
+    label: "A*",
+    blurb: "Open set, path cost, admissible heuristic, reopening.",
+    capabilities: ["search"],
+    params: [],
+    papers: [{ citation: "Hart, Nilsson, and Raphael 1968", href: "https://doi.org/10.1109/TSSC.1968.300136" }],
+  },
+  {
+    id: "mcts",
+    label: "MCTS",
+    blurb: "UCT, rollout, and visit-count selection.",
+    capabilities: ["search"],
+    params: [{ key: "simulations", label: "Simulations", kind: "number", min: 8, max: 40, default: 16 }],
+    papers: [{ citation: "Kocsis and Szepesvári 2006", href: "https://doi.org/10.1007/11871842_29" }],
+  },
+  {
+    id: "htn",
+    label: "HTN",
+    blurb: "Decompose a compound task and backtrack when a method fails.",
+    capabilities: ["planning"],
+    params: [],
+    papers: [{ citation: "Nau et al. 2003", href: "https://doi.org/10.1613/jair.1141" }],
+  },
+  {
+    id: "replanning",
+    label: "Replanning",
+    blurb: "Drop blocked operators and search for another plan.",
+    capabilities: ["planning"],
+    params: [],
+    papers: [{ citation: "Fox, Gerevini, Long, and Serina 2006", href: "https://strathprints.strath.ac.uk/2776" }],
+  },
+  {
+    id: "memory",
+    label: "Memory",
+    blurb: "Rank notes by overlap and answer from the top one.",
+    capabilities: ["memory"],
+    params: [],
+    papers: [{ citation: "Aamodt and Plaza 1994", href: "https://doi.org/10.3233/AIC-1994-7104" }],
+  },
+  {
+    id: "tabular_q",
+    label: "Tabular Q",
+    blurb: "Train on the line world, then follow the greedy policy.",
+    capabilities: ["learning"],
+    params: [],
+    papers: [{ citation: "Watkins and Dayan 1992", href: "https://doi.org/10.1007/BF00992698" }],
+  },
+  {
+    id: "cot_then_verify",
+    label: "CoT then verify",
+    blurb: "Chain of thought, then a verification pass on that answer.",
+    capabilities: ["text"],
+    params: [],
+    papers: [
+      { citation: "Wei et al. 2022", href: "https://arxiv.org/abs/2201.11903" },
+      { citation: "Dhuliawala et al. 2023", href: "https://arxiv.org/abs/2309.11495" },
+    ],
+  },
 ]
 
 export const OPENAI_MODELS: { id: string; label: string }[] = [

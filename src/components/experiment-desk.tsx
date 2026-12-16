@@ -860,6 +860,13 @@ function TechniqueRow({
           <span className="block text-xs text-muted-foreground">{technique.blurb}</span>
         </span>
       </label>
+      <p className="mt-1 ml-6 flex flex-wrap gap-x-2 text-xs">
+        {technique.papers.map((paper) => (
+          <a key={paper.href} className="underline" href={paper.href} target="_blank" rel="noreferrer">
+            {paper.citation}
+          </a>
+        ))}
+      </p>
       {checked && technique.params.length > 0 ? (
         <div className="mt-2 ml-6 flex flex-wrap gap-2">
           {technique.params.map((field) =>

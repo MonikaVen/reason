@@ -153,8 +153,23 @@ Tests use deterministic scripts, mock HTTP transport, and synthetic rows matchin
 - GSM8K: https://huggingface.co/datasets/openai/gsm8k
 - MATH-500: https://huggingface.co/datasets/HuggingFaceH4/MATH-500
 - ProofWriter: https://arxiv.org/abs/2012.13048 ; original archive: https://aristo-data-public.s3.amazonaws.com/proofwriter/proofwriter-dataset-V2020.12.3.zip
-- CoT: https://arxiv.org/abs/2201.11903
-- ToT: https://arxiv.org/abs/2305.10601
+- Direct answer, the standard-prompting baseline: https://arxiv.org/abs/2201.11903
+- Chain of thought: https://arxiv.org/abs/2201.11903 and https://arxiv.org/abs/2205.11916
+- Tree of thoughts: https://arxiv.org/abs/2305.10601
+- Self-consistency: https://arxiv.org/abs/2203.11171
+- ReAct: https://arxiv.org/abs/2210.03629
+- Reflexion: https://arxiv.org/abs/2303.11366
+- Verification: https://arxiv.org/abs/2309.11495
+- Plan and execute: https://arxiv.org/abs/2305.04091
+- Debate: https://arxiv.org/abs/2305.14325
+- Hypothesis tree: https://arxiv.org/abs/2205.11822
+- Bayesian update: https://doi.org/10.1098/rstl.1763.0053
+- A*: https://doi.org/10.1109/TSSC.1968.300136
+- MCTS: https://doi.org/10.1007/11871842_29
+- HTN: https://doi.org/10.1613/jair.1141
+- Replanning: https://strathprints.strath.ac.uk/2776
+- Memory: https://doi.org/10.3233/AIC-1994-7104
+- Tabular Q-learning: https://doi.org/10.1007/BF00992698
 - Math-Verify: https://github.com/huggingface/Math-Verify
 - Ollama API: https://docs.ollama.com/api/chat
 - vLLM: https://docs.vllm.ai/en/stable/serving/openai_compatible_server/
