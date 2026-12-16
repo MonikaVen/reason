@@ -118,5 +118,7 @@ describe("plot export", () => {
     )
     assert.match(caption, /Word arithmetic, 4 datapoints, techniques Direct, Chain of thought/)
     assert.match(caption, /Models GPT-6 Luna/)
+    const svg = plotsSvg([], [], [{ model: "GPT-6 Luna", technique: "Direct", accuracy: 0.5 }], caption)
+    assert.match(svg, /Word arithmetic, 4 datapoints, techniques Direct, Chain of thought/)
   })
 })

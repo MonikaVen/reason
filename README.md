@@ -24,7 +24,7 @@ After an answer lands, use the thumbs to mark it correct or incorrect. That labe
 
 Each comparison belongs to an experiment id. **New experiment** starts a fresh id. Models you run under the same id share one accuracy graph, and **Export trace** downloads that experiment’s log, with one trace for every model. Each trace keeps the steps, prompts, timestamps, tokens, and the datasets with their datapoint counts.
 
-**Export plots** draws the figures with matplotlib and captions them with the datasets, the datapoint counts, and the techniques. Install that extra once with `python3 -m pip install matplotlib`.
+**Export plots** downloads the figure, captioned with the experiment, the datasets, the datapoint counts, and the techniques. Where matplotlib is installed it is a PNG. Otherwise the same figure is an SVG, so the download still succeeds on a desk without Python.
 
 `npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. When a model is ready, choose **Local vLLM** and run a comparison. Press Enter in the startup terminal to unload it and load the next model.
 

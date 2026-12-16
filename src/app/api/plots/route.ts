@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { join } from "node:path"
 import { requireIdentity } from "../../../../cursor/identity"
 import { readLimitedJson, refusesCrossSite } from "@/lib/http"
-import { plotCaption, type AccuracyPoint } from "@/lib/engine/plots"
+import { plotCaption, plotsSvg, type AccuracyPoint } from "@/lib/engine/plots"
 import type { SummaryRow, Tick } from "@/lib/engine/experiment"
 
 const MAX_BODY = 80_000
@@ -16,14 +16,17 @@ export async function POST(request: Request) {
   if (parsed.error) return parsed.error
   const plot = readPlot(parsed.body)
   if (!plot) return Response.json({ error: "The plot data is not valid." }, { status: 400, headers: { "cache-control": "private, no-store" } })
+  const caption = plotCaption(plot.summary, plot.points, plot.experimentId) || "No graded episodes yet."
   try {
-    const png = await renderPlot({ ...plot, caption: plotCaption(plot.summary, plot.points, plot.experimentId) || "No graded episodes yet." })
+    const png = await renderPlot({ ...plot, caption })
     return new Response(new Uint8Array(png), {
       headers: { "content-type": "image/png", "cache-control": "private, no-store" },
     })
-  } catch (error) {
-    const message = error instanceof Error && error.message.includes("matplotlib") ? "Matplotlib is not installed on this desk." : "Could not draw the plot."
-    return Response.json({ error: message }, { status: 500, headers: { "cache-control": "private, no-store" } })
+  } catch {
+    const svg = plotsSvg(plot.summary, plot.ticks, plot.points, caption)
+    return new Response(svg, {
+      headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "private, no-store" },
+    })
   }
 }
 
@@ -37,7 +40,7 @@ function renderPlot(payload: unknown) {
     const timer = setTimeout(() => {
       child.kill("SIGKILL")
       reject(new Error("matplotlib timed out"))
-    }, 20_000)
+    }, 8_000)
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length
       if (size > 8_000_000) {

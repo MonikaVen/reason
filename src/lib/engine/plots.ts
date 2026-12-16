@@ -85,7 +85,7 @@ export function plotCaption(summary: SummaryRow[], points: AccuracyPoint[] = [],
   return lines.join(". ")
 }
 
-export function plotsSvg(summary: SummaryRow[], ticks: Tick[], points: AccuracyPoint[] = []) {
+export function plotsSvg(summary: SummaryRow[], ticks: Tick[], points: AccuracyPoint[] = [], caption = "") {
   const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
   const sections: { title: string; rows: SvgRow[]; note?: string }[] = [
     {
@@ -121,7 +121,9 @@ export function plotsSvg(summary: SummaryRow[], ticks: Tick[], points: AccuracyP
     },
   ]
   const accuracy = layoutAccuracyPlot(points)
-  const height = PAD + 36 + sections.reduce((sum, section) => sum + 28 + Math.max(1, section.rows.length) * ROW_H + 16, 0) + accuracy.height + 36
+  const captionLines = wrapCaption(caption)
+  const captionBlock = captionLines.length ? captionLines.length * 16 + 12 : 0
+  const height = PAD + 36 + sections.reduce((sum, section) => sum + 28 + Math.max(1, section.rows.length) * ROW_H + 16, 0) + accuracy.height + 36 + captionBlock
   const parts = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}">`,
@@ -177,8 +179,26 @@ export function plotsSvg(summary: SummaryRow[], ticks: Tick[], points: AccuracyP
     parts.push(text(x + 14, legendY, item.model, 11, "#1e3f5a"))
   })
   parts.push(`</g>`)
+  captionLines.forEach((line, index) => {
+    parts.push(text(PAD, y + accuracy.height + 20 + index * 16, line, 11, "#5c4030"))
+  })
   parts.push(`</svg>`)
   return parts.join("\n")
+}
+
+function wrapCaption(caption: string) {
+  const words = caption.replace(/\s+/g, " ").trim().split(" ").filter(Boolean)
+  const lines: string[] = []
+  let line = ""
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word
+    if (next.length > 96 && line) {
+      lines.push(line)
+      line = word
+    } else line = next
+  }
+  if (line) lines.push(line)
+  return lines.slice(0, 6)
 }
 
 function clamp01(value: number) {

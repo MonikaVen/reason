@@ -957,10 +957,11 @@ async function downloadPlots(summary: SummaryRow[], ticks: Tick[], points: Accur
     throw new Error(body?.error ?? "Could not draw the plot.")
   }
   const blob = await response.blob()
+  const png = (response.headers.get("content-type") ?? "").includes("png")
   const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = url
-  link.download = "reason-ctrl-plots.png"
+  link.download = png ? "reason-ctrl-plots.png" : "reason-ctrl-plots.svg"
   link.click()
   URL.revokeObjectURL(url)
 }
