@@ -8,7 +8,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { DATASET_CATALOG, HUGGINGFACE_MODELS, OPENAI_MODELS, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
 import type { EpisodeRow, StepView, SummaryRow, Tick } from "@/lib/engine/experiment"
-import { accuracyPoints, layoutAccuracyPlot, plotsSvg, type AccuracyPoint } from "@/lib/engine/plots"
+import { accuracyPoints, layoutAccuracyPlot, type AccuracyPoint } from "@/lib/engine/plots"
 import { emptyTrace, finalizeTrace, type TraceDraft } from "@/lib/engine/trace"
 
 type Live = {
@@ -202,19 +202,11 @@ export function ExperimentDesk() {
   }
 
   function toggleDataset(id: string) {
-    setDatasets((current) => {
-      if (current.includes(id)) return current.filter((item) => item !== id)
-      if (current.length >= 2) return [current[1], id]
-      return [...current, id]
-    })
+    setDatasets((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
   }
 
   function toggleTechnique(id: string) {
-    setTechniques((current) => {
-      if (current.includes(id)) return current.filter((item) => item !== id)
-      if (current.length >= 4) return [...current.slice(1), id]
-      return [...current, id]
-    })
+    setTechniques((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
   }
 
   async function run() {
@@ -589,6 +581,15 @@ export function ExperimentDesk() {
           <div className="space-y-4">
             <fieldset className="space-y-2" disabled={running}>
               <legend className="text-sm font-medium">Datasets</legend>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="accent-[#1e3f5a]"
+                  checked={datasets.length === DATASET_CATALOG.length}
+                  onChange={() => setDatasets(datasets.length === DATASET_CATALOG.length ? [] : DATASET_CATALOG.map((dataset) => dataset.id))}
+                />
+                <span className="font-medium">All datasets</span>
+              </label>
               {DATASET_CATALOG.map((dataset) => (
                 <label key={dataset.id} className="flex items-start gap-2 text-sm">
                   <input
@@ -608,6 +609,15 @@ export function ExperimentDesk() {
             </fieldset>
             <fieldset className="space-y-2" disabled={running}>
               <legend className="text-sm font-medium">Techniques</legend>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="accent-[#c45c26]"
+                  checked={techniques.length === TECHNIQUE_CATALOG.length}
+                  onChange={() => setTechniques(techniques.length === TECHNIQUE_CATALOG.length ? [] : TECHNIQUE_CATALOG.map((technique) => technique.id))}
+                />
+                <span className="font-medium">All techniques</span>
+              </label>
               {TECHNIQUE_CATALOG.map((technique) => (
                 <TechniqueRow
                   key={technique.id}
@@ -777,6 +787,25 @@ function AnswerThumbs({ mark, onMark }: { mark: Mark | null; onMark: (value: Mar
   )
 }
 
+async function downloadPlots(summary: SummaryRow[], ticks: Tick[], points: AccuracyPoint[]) {
+  const response = await fetch("/api/plots", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ summary, ticks, points }),
+  })
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null
+    throw new Error(body?.error ?? "Could not draw the plot.")
+  }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = "reason-ctrl-plots.png"
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 function downloadFile(filename: string, contents: string, type: string) {
   const blob = new Blob([contents], { type })
   const url = URL.createObjectURL(blob)
@@ -803,6 +832,8 @@ function Plots({
   const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
   const flash = useMemo(() => summary.reduce((sum, row) => sum + row.episodes, 0), [summary])
   const traceReady = trace.episodes.some((episode) => episode.steps.length > 0 || episode.finishedAt)
+  const [exportNote, setExportNote] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
   return (
     <aside className="flex flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
       <div className="flex items-start justify-between gap-2">
@@ -811,14 +842,27 @@ function Plots({
           <p className="text-xs text-muted-foreground">Bars ease to the new accuracy after each graded episode. Token totals move on every call.</p>
         </div>
         <div className="flex flex-col gap-1">
-          <Button type="button" variant="outline" size="sm" disabled={summary.length === 0 && ticks.length === 0 && points.length === 0} onClick={() => downloadFile("reason-ctrl-plots.svg", plotsSvg(summary, ticks, points), "image/svg+xml")}>
-            Export SVG
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={exporting || (summary.length === 0 && ticks.length === 0 && points.length === 0)}
+            onClick={() => {
+              setExporting(true)
+              setExportNote(null)
+              void downloadPlots(summary, ticks, points)
+                .catch((error: unknown) => setExportNote(error instanceof Error ? error.message : "Could not draw the plot."))
+                .finally(() => setExporting(false))
+            }}
+          >
+            {exporting ? "Drawing" : "Export plots"}
           </Button>
           <Button type="button" variant="outline" size="sm" disabled={!traceReady} onClick={() => downloadFile("reason-ctrl-trace.json", JSON.stringify(finalizeTrace(trace), null, 2), "application/json")}>
             Export trace
           </Button>
         </div>
       </div>
+      {exportNote ? <p className="text-xs text-destructive">{exportNote}</p> : null}
       {summary.length === 0 && ticks.length === 0 ? (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">
           Accuracy, tokens, and outcome mix appear here once the first calculation returns.

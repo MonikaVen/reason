@@ -20,7 +20,11 @@ OpenAI is a third solver. Save a key under **OpenAI API key**, or set `OPENAI_AP
 
 After an answer lands, use the thumbs to mark it correct or incorrect. That label is yours. The automatic grade stays beside it.
 
-**Export trace** downloads a JSON log of every step, every prompt, each timestamp, the time used, and the tokens used. The last plot puts technique on the horizontal axis and accuracy on the vertical axis. Each model keeps its own color across later runs.
+**All datasets** and **All techniques** select the full catalog. A technique that does not fit a dataset is skipped.
+
+**Export trace** downloads a JSON log of every step, every prompt, each timestamp, the time used, and the tokens used. The log also lists each dataset, how many datapoints were used, and which techniques ran on it. The last plot puts technique on the horizontal axis and accuracy on the vertical axis. Each model keeps its own color across later runs.
+
+**Export plots** draws the figures with matplotlib and captions them with the datasets, the datapoint counts, and the techniques. Install that extra once with `python3 -m pip install matplotlib`.
 
 `npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. When a model is ready, choose **Local vLLM** and run a comparison. Press Enter in the startup terminal to unload it and load the next model.
 

@@ -48,5 +48,7 @@ describe("trace export", () => {
     assert.equal(log.totalSeconds, 3)
     assert.equal(log.episodes[0].steps[0].prompt, "What is 2+2?")
     assert.equal(log.episodes[0].steps[0].at, "2026-12-16T12:00:01.000Z")
+    assert.equal(log.episodes[0].datapoints, 1)
+    assert.deepEqual(log.datasets, [{ dataset: "Word arithmetic", datapoints: 1, techniques: ["Direct"] }])
   })
 })

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import type { SummaryRow, Tick } from "./experiment"
-import { accuracyPoints, plotsSvg } from "./plots"
+import { accuracyPoints, plotCaption, plotsSvg } from "./plots"
 
 describe("plot export", () => {
   it("writes an svg with accuracy, tokens, and escaped labels", () => {
@@ -80,5 +80,43 @@ describe("plot export", () => {
     assert.match(svg, /#c45c26/)
     assert.match(svg, /#1e3f5a/)
     assert.equal(svg.includes("<script"), false)
+  })
+
+  it("names the datasets, datapoints, and techniques in the caption", () => {
+    const caption = plotCaption(
+      [
+        {
+          dataset: "Word arithmetic",
+          technique: "direct",
+          techniqueLabel: "Direct",
+          episodes: 4,
+          correct: 2,
+          accuracy: 0.5,
+          ciLow: 0,
+          ciHigh: 1,
+          completionRate: 1,
+          meanTokens: 10,
+          meanCalls: 1,
+          statuses: { completed: 4 },
+        },
+        {
+          dataset: "Word arithmetic",
+          technique: "chain_of_thought",
+          techniqueLabel: "Chain of thought",
+          episodes: 4,
+          correct: 3,
+          accuracy: 0.75,
+          ciLow: 0,
+          ciHigh: 1,
+          completionRate: 1,
+          meanTokens: 20,
+          meanCalls: 1,
+          statuses: { completed: 4 },
+        },
+      ],
+      [{ model: "GPT-6 Luna", technique: "Direct", accuracy: 0.5 }],
+    )
+    assert.match(caption, /Word arithmetic, 4 datapoints, techniques Direct, Chain of thought/)
+    assert.match(caption, /Models GPT-6 Luna/)
   })
 })

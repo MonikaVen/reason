@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 3847",
     "lint": "eslint",
-    "test": "tsx --test src/lib/engine/engine.test.ts src/lib/engine/plots.test.ts src/lib/engine/trace.test.ts src/lib/http.test.ts src/lib/hf-token.test.ts src/lib/openai-token.test.ts",
+    "test": "tsx --test src/lib/engine/engine.test.ts src/lib/engine/plots.test.ts src/lib/engine/trace.test.ts src/lib/engine/matplotlib.test.ts src/lib/http.test.ts src/lib/hf-token.test.ts src/lib/openai-token.test.ts",
     "startup": "bash scripts/startup.sh"
   },
   "dependencies": {

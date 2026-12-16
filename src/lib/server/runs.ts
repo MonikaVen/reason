@@ -31,10 +31,10 @@ const openaiTokens = (store.__reasonOpenAITokens ??= new Map<string, string>())
 const MAX_STARTS_PER_HOUR = 30
 const MAX_STARTS_PER_DAY = 100
 
-const MAX_DATASETS = 2
-const MAX_TECHNIQUES = 4
+const MAX_DATASETS = DATASET_CATALOG.length
+const MAX_TECHNIQUES = TECHNIQUE_CATALOG.length
 const MAX_LIMIT = 4
-const MAX_EPISODES = 32
+const MAX_EPISODES = MAX_DATASETS * MAX_TECHNIQUES * MAX_LIMIT
 
 export type RunRequest = {
   datasets: { id: string; limit: number }[]
@@ -69,8 +69,8 @@ export function parseRunRequest(body: unknown): RunRequest {
   }
   const datasets = Array.isArray(record.datasets) ? record.datasets : []
   const techniques = Array.isArray(record.techniques) ? record.techniques : []
-  if (datasets.length < 1 || datasets.length > MAX_DATASETS) throw new Error("Choose one or two datasets.")
-  if (techniques.length < 1 || techniques.length > MAX_TECHNIQUES) throw new Error("Choose one to four techniques.")
+  if (datasets.length < 1 || datasets.length > MAX_DATASETS) throw new Error("Choose at least one dataset.")
+  if (techniques.length < 1 || techniques.length > MAX_TECHNIQUES) throw new Error("Choose at least one technique.")
   const datasetIds = new Set(DATASET_CATALOG.map((item) => item.id))
   const techniqueIds = new Map(TECHNIQUE_CATALOG.map((item) => [item.id, item]))
   const parsedDatasets = datasets.map((item) => {
@@ -99,7 +99,7 @@ export function parseRunRequest(body: unknown): RunRequest {
     return { id, params }
   })
   const episodes = parsedDatasets.reduce((sum, dataset) => sum + dataset.limit, 0) * parsedTechniques.length
-  if (episodes > MAX_EPISODES) throw new Error("That selection is above 32 episodes. Lower the sample or turn a technique off.")
+  if (episodes > MAX_EPISODES) throw new Error(`That selection is above ${MAX_EPISODES} episodes. Lower the sample or turn a technique off.`)
   if (record.model !== "huggingface" && record.model !== "openai" && record.model !== "vllm") {
     throw new Error("Choose Hugging Face, OpenAI, or local vLLM.")
   }

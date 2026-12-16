@@ -67,6 +67,23 @@ const LABEL_W = 210
 const BAR_H = 10
 const ROW_H = 42
 
+export function plotCaption(summary: SummaryRow[], points: AccuracyPoint[] = []) {
+  const groups = new Map<string, { datapoints: number; techniques: string[] }>()
+  for (const row of summary) {
+    const group = groups.get(row.dataset) ?? { datapoints: 0, techniques: [] }
+    group.datapoints = Math.max(group.datapoints, row.episodes)
+    if (!group.techniques.includes(row.techniqueLabel)) group.techniques.push(row.techniqueLabel)
+    groups.set(row.dataset, group)
+  }
+  const lines = [...groups.entries()].map(([dataset, group]) => {
+    const noun = group.datapoints === 1 ? "datapoint" : "datapoints"
+    return `${dataset}, ${group.datapoints} ${noun}, techniques ${group.techniques.join(", ")}`
+  })
+  const models = [...new Set(points.map((point) => point.model))]
+  if (models.length > 0) lines.push(`Models ${models.join(", ")}`)
+  return lines.join(". ")
+}
+
 export function plotsSvg(summary: SummaryRow[], ticks: Tick[], points: AccuracyPoint[] = []) {
   const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
   const sections: { title: string; rows: SvgRow[]; note?: string }[] = [
