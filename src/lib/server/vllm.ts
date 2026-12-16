@@ -29,7 +29,7 @@ export function loopbackVllmBase(value: string): string | null {
   return `http://${host}:${port}/v1`
 }
 
-export function vllmBaseUrls(env: NodeJS.ProcessEnv = process.env) {
+export function vllmBaseUrls(env: Record<string, string | undefined> = process.env) {
   const explicit = env.VLLM_BASE_URL?.trim()
   if (explicit) {
     const base = loopbackVllmBase(explicit)
@@ -54,7 +54,7 @@ export function parseVllmModels(body: unknown) {
 
 export async function discoverVllmModels(
   fetchImpl: typeof fetch = fetch,
-  env: NodeJS.ProcessEnv = process.env,
+  env: Record<string, string | undefined> = process.env,
 ): Promise<ServedVllmModel[]> {
   const key = env.VLLM_API_KEY?.trim() ?? ""
   const headers: Record<string, string> = {}
