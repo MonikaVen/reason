@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import type { SummaryRow, Tick } from "./experiment"
-import { plotsSvg } from "./plots"
+import { accuracyPoints, plotsSvg } from "./plots"
 
 describe("plot export", () => {
   it("writes an svg with accuracy, tokens, and escaped labels", () => {
@@ -29,6 +29,56 @@ describe("plot export", () => {
     assert.match(svg, /50%/)
     assert.match(svg, /40/)
     assert.match(svg, /2 completed/)
+    assert.equal(svg.includes("<script"), false)
+  })
+
+  it("colors each model on the technique accuracy plot", () => {
+    const points = accuracyPoints([
+      {
+        model: "GPT-6 Luna",
+        rows: [
+          {
+            dataset: "Word arithmetic",
+            technique: "direct",
+            techniqueLabel: "Direct <A>",
+            episodes: 2,
+            correct: 1,
+            accuracy: 0.5,
+            ciLow: 0,
+            ciHigh: 1,
+            completionRate: 1,
+            meanTokens: 10,
+            meanCalls: 1,
+            statuses: { completed: 2 },
+          },
+        ],
+      },
+      {
+        model: "Llama 3.1 8B Instruct",
+        rows: [
+          {
+            dataset: "Word arithmetic",
+            technique: "direct",
+            techniqueLabel: "Direct <A>",
+            episodes: 2,
+            correct: 2,
+            accuracy: 1,
+            ciLow: 1,
+            ciHigh: 1,
+            completionRate: 1,
+            meanTokens: 10,
+            meanCalls: 1,
+            statuses: { completed: 2 },
+          },
+        ],
+      },
+    ])
+    const svg = plotsSvg([], [], points)
+    assert.match(svg, /Direct &lt;A&gt;/)
+    assert.match(svg, /GPT-6 Luna/)
+    assert.match(svg, /Llama 3.1 8B Instruct/)
+    assert.match(svg, /#c45c26/)
+    assert.match(svg, /#1e3f5a/)
     assert.equal(svg.includes("<script"), false)
   })
 })

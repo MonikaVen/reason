@@ -1,5 +1,64 @@
 import type { SummaryRow, Tick } from "./experiment"
 
+export type AccuracyPoint = { model: string; technique: string; accuracy: number }
+
+export const MODEL_COLORS = ["#c45c26", "#1e3f5a", "#2f6b45", "#6b3fa0", "#8a5a32", "#1f6f8a", "#8f3a2a"]
+
+export function accuracyPoints(runs: { model: string; rows: SummaryRow[] }[]): AccuracyPoint[] {
+  const groups = new Map<string, { model: string; technique: string; correct: number; episodes: number }>()
+  for (const run of runs) {
+    for (const row of run.rows) {
+      const key = `${run.model}::${row.techniqueLabel}`
+      const group = groups.get(key) ?? { model: run.model, technique: row.techniqueLabel, correct: 0, episodes: 0 }
+      group.correct += row.correct
+      group.episodes += row.episodes
+      groups.set(key, group)
+    }
+  }
+  return [...groups.values()]
+    .filter((group) => group.episodes > 0)
+    .map((group) => ({ model: group.model, technique: group.technique, accuracy: group.correct / group.episodes }))
+}
+
+export function layoutAccuracyPlot(points: AccuracyPoint[]) {
+  const techniques = [...new Set(points.map((point) => point.technique))]
+  const models = [...new Set(points.map((point) => point.model))]
+  const width = 640
+  const height = 280
+  const left = 40
+  const right = 16
+  const top = 16
+  const bottom = 72
+  const plotW = width - left - right
+  const plotH = height - top - bottom
+  const marks = points.map((point) => {
+    const techniqueIndex = Math.max(0, techniques.indexOf(point.technique))
+    const modelIndex = Math.max(0, models.indexOf(point.model))
+    const slot = plotW / Math.max(1, techniques.length)
+    const jitter = (modelIndex - (models.length - 1) / 2) * 12
+    return {
+      ...point,
+      x: left + slot * techniqueIndex + slot / 2 + jitter,
+      y: top + plotH - clamp01(point.accuracy) * plotH,
+      color: MODEL_COLORS[modelIndex % MODEL_COLORS.length],
+    }
+  })
+  return {
+    width,
+    height,
+    left,
+    right,
+    top,
+    bottom,
+    plotW,
+    plotH,
+    techniques,
+    models,
+    marks,
+    legend: models.map((model, index) => ({ model, color: MODEL_COLORS[index % MODEL_COLORS.length] })),
+  }
+}
+
 type SvgRow = { label: string; detail: string; value: number; display: string; color: string }
 
 const WIDTH = 720
@@ -8,7 +67,7 @@ const LABEL_W = 210
 const BAR_H = 10
 const ROW_H = 42
 
-export function plotsSvg(summary: SummaryRow[], ticks: Tick[]) {
+export function plotsSvg(summary: SummaryRow[], ticks: Tick[], points: AccuracyPoint[] = []) {
   const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
   const sections: { title: string; rows: SvgRow[]; note?: string }[] = [
     {
@@ -43,7 +102,8 @@ export function plotsSvg(summary: SummaryRow[], ticks: Tick[]) {
       })),
     },
   ]
-  const height = PAD + 36 + sections.reduce((sum, section) => sum + 28 + Math.max(1, section.rows.length) * ROW_H + 16, 0)
+  const accuracy = layoutAccuracyPlot(points)
+  const height = PAD + 36 + sections.reduce((sum, section) => sum + 28 + Math.max(1, section.rows.length) * ROW_H + 16, 0) + accuracy.height + 36
   const parts = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}">`,
@@ -71,6 +131,34 @@ export function plotsSvg(summary: SummaryRow[], ticks: Tick[]) {
     }
     y += 12
   }
+  parts.push(text(PAD, y, "Accuracy by model", 14, "#1e3f5a", true))
+  y += 8
+  parts.push(`<g transform="translate(${PAD} ${y})">`)
+  parts.push(`<line x1="${accuracy.left}" y1="${accuracy.top}" x2="${accuracy.left}" y2="${accuracy.top + accuracy.plotH}" stroke="#6b5a48"/>`)
+  parts.push(`<line x1="${accuracy.left}" y1="${accuracy.top + accuracy.plotH}" x2="${accuracy.left + accuracy.plotW}" y2="${accuracy.top + accuracy.plotH}" stroke="#6b5a48"/>`)
+  for (const mark of [0, 0.5, 1]) {
+    const yTick = accuracy.top + accuracy.plotH - mark * accuracy.plotH
+    parts.push(`<line x1="${accuracy.left}" y1="${yTick}" x2="${accuracy.left + accuracy.plotW}" y2="${yTick}" stroke="#e6dcc8"/>`)
+    parts.push(text(accuracy.left - 6, yTick + 4, `${mark * 100}%`, 10, "#6b5a48", false, "end"))
+  }
+  if (accuracy.marks.length === 0) {
+    parts.push(text(accuracy.left + 8, accuracy.top + 24, "Waiting for a graded comparison", 12, "#6b5a48"))
+  }
+  for (const mark of accuracy.marks) {
+    parts.push(`<circle cx="${mark.x.toFixed(1)}" cy="${mark.y.toFixed(1)}" r="6" fill="${mark.color}"/>`)
+  }
+  accuracy.techniques.forEach((technique, index) => {
+    const slot = accuracy.plotW / Math.max(1, accuracy.techniques.length)
+    const x = accuracy.left + slot * index + slot / 2
+    parts.push(text(x, accuracy.top + accuracy.plotH + 18, technique, 10, "#1e3f5a", false, "middle"))
+  })
+  accuracy.legend.forEach((item, index) => {
+    const x = accuracy.left + (index % 3) * 190
+    const legendY = accuracy.top + accuracy.plotH + 40 + Math.floor(index / 3) * 16
+    parts.push(`<rect x="${x}" y="${legendY - 9}" width="10" height="10" fill="${item.color}"/>`)
+    parts.push(text(x + 14, legendY, item.model, 11, "#1e3f5a"))
+  })
+  parts.push(`</g>`)
   parts.push(`</svg>`)
   return parts.join("\n")
 }
@@ -86,7 +174,7 @@ function formatStatuses(statuses: Record<string, number>) {
     .join(", ")
 }
 
-function text(x: number, y: number, value: string, size: number, fill: string, heading = false, anchor: "start" | "end" = "start") {
+function text(x: number, y: number, value: string, size: number, fill: string, heading = false, anchor: "start" | "middle" | "end" = "start") {
   const weight = heading ? ` font-weight="600"` : ""
   return `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" font-family="ui-sans-serif, sans-serif"${weight} text-anchor="${anchor}">${escapeXml(value)}</text>`
 }

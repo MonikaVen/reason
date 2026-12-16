@@ -57,13 +57,13 @@ export type SummaryRow = {
 export type Tick = { technique: string; techniqueLabel: string; tokens: number; calls: number }
 
 export type RunEvent =
-  | { type: "started"; planned: number; skipped: { dataset: string; technique: string; reason: string }[] }
-  | { type: "episode_started"; index: number; dataset: string; technique: string; taskId: string; prompt: string }
-  | { type: "step"; index: number; step: { id: number; kind: string; title: string; body: string } }
+  | { type: "started"; planned: number; skipped: { dataset: string; technique: string; reason: string }[]; at: string }
+  | { type: "episode_started"; index: number; dataset: string; technique: string; taskId: string; prompt: string; at: string }
+  | { type: "step"; index: number; step: StepView }
   | { type: "tick"; ticks: Tick[] }
   | { type: "episode"; row: EpisodeRow }
   | { type: "summary"; rows: SummaryRow[] }
-  | { type: "done"; heldBack: number }
+  | { type: "done"; heldBack: number; at: string }
   | { type: "error"; message: string }
 
 const LABELS: Record<string, string> = {
@@ -173,7 +173,7 @@ async function driveInner(
       }
     }
   }
-  channel.push({ type: "started", planned: pairs.length, skipped: dedupeSkips(skipped) })
+  channel.push({ type: "started", planned: pairs.length, skipped: dedupeSkips(skipped), at: new Date().toISOString() })
   if (pairs.length === 0) {
     channel.push({ type: "error", message: "No technique can run on the selected datasets." })
     return
@@ -211,6 +211,7 @@ async function driveInner(
       technique: label,
       taskId: pair.example.task.taskId,
       prompt: pair.example.task.prompt,
+      at: new Date().toISOString(),
     })
     let stepId = 0
     const technique = buildTechnique(pair.techniqueId, pair.params)
@@ -268,7 +269,7 @@ async function driveInner(
     channel.push({ type: "summary", rows: summarize(rows) })
     index += 1
   }
-  channel.push({ type: "done", heldBack })
+  channel.push({ type: "done", heldBack, at: new Date().toISOString() })
 }
 
 function dedupeSkips(skipped: { dataset: string; technique: string; reason: string }[]) {
@@ -281,43 +282,60 @@ function dedupeSkips(skipped: { dataset: string; technique: string; reason: stri
   })
 }
 
+export type StepView = {
+  id: number
+  kind: string
+  title: string
+  body: string
+  text: string
+  at: string
+  elapsedSeconds: number
+  prompt?: string
+  response?: string
+  inputTokens?: number
+  outputTokens?: number
+}
+
 function presentEvent(event: TraceEvent, id: number) {
+  const at = new Date().toISOString()
+  const elapsedSeconds = Number(event.elapsedSeconds ?? 0)
+  const view = (kind: string, title: string, text: string, extra: Partial<StepView> = {}): StepView => ({
+    id,
+    kind,
+    title,
+    body: clip(text),
+    text,
+    at,
+    elapsedSeconds,
+    ...extra,
+  })
   if (event.type === "model_call") {
-    if (event.purpose === "tot_evaluate" || event.purpose === "cot_step") return null
-    return {
-      id,
-      kind: "thought",
-      title: titleFor(String(event.purpose ?? "model")),
-      body: clip(String(event.response ?? "")),
-    }
+    const response = String(event.response ?? "")
+    return view("thought", titleFor(String(event.purpose ?? "model")), response, {
+      prompt: String(event.prompt ?? ""),
+      response,
+      inputTokens: Number(event.inputTokens ?? 0),
+      outputTokens: Number(event.outputTokens ?? 0),
+    })
   }
-  if (event.type === "tool_call") {
-    return {
-      id,
-      kind: "tool",
-      title: `Tool · ${String(event.tool ?? "")}`,
-      body: clip(String(event.observation ?? "")),
-    }
-  }
-  if (event.type === "tot_prune") return { id, kind: "prune", title: "Pruned", body: `Node ${event.node} · ${event.reason}` }
-  if (event.type === "tot_evaluate") {
-    return { id, kind: "judge", title: "Judge", body: `${event.thought ?? ""}\nscore ${event.score} · valid ${event.valid}` }
-  }
+  if (event.type === "tool_call") return view("tool", `Tool · ${String(event.tool ?? "")}`, String(event.observation ?? ""))
+  if (event.type === "tot_prune") return view("prune", "Pruned", `Node ${event.node} · ${event.reason}`)
+  if (event.type === "tot_evaluate") return view("judge", "Judge", `${event.thought ?? ""}\nscore ${event.score} · valid ${event.valid}`)
   if (event.type === "search_expand" || event.type === "mcts_visit") {
-    return { id, kind: "search", title: event.type === "mcts_visit" ? "MCTS" : "A* expand", body: clip(`${event.note ?? event.action ?? ""} ${event.state ?? ""}`.trim()) }
+    return view(event.type === "mcts_visit" ? "search" : "search", event.type === "mcts_visit" ? "MCTS" : "A* expand", `${event.note ?? event.action ?? ""} ${event.state ?? ""}`.trim())
   }
-  if (event.type === "cot_step") return { id, kind: "thought", title: "Reasoning step", body: clip(String(event.thought ?? "")) }
-  if (event.type === "reflexion") return { id, kind: "note", title: "Reflection", body: clip(String(event.reflection ?? "")) }
-  if (event.type === "bayes_update") return { id, kind: "note", title: "Posterior", body: `prior ${event.prior} → ${event.posterior}` }
-  if (event.type === "memory_retrieve") return { id, kind: "note", title: "Retrieved", body: JSON.stringify(event.retrieved) }
-  if (event.type === "q_learn") return { id, kind: "note", title: "Q-learning", body: `actions ${JSON.stringify(event.actions)}` }
-  if (event.type === "replan") return { id, kind: "note", title: "Replan", body: `blocked ${JSON.stringify(event.blocked)} → ${JSON.stringify(event.alternative)}` }
-  if (event.type === "htn") return { id, kind: "note", title: "Decomposition", body: JSON.stringify(event.plan) }
-  if (event.type === "hypothesis") return { id, kind: "judge", title: "Hypothesis", body: `${event.text} · score ${event.score}` }
-  if (event.type === "verification") return { id, kind: "judge", title: "Verification", body: `supported ${event.supported} · revised ${event.revised ?? "—"}` }
-  if (event.type === "self_consistency") return { id, kind: "note", title: "Votes", body: JSON.stringify(event.votes) }
-  if (event.type === "debate") return { id, kind: "note", title: "Arbitration", body: `judge ${event.judge} · vote ${event.vote}` }
-  if (event.type === "plan") return { id, kind: "note", title: "Plan", body: JSON.stringify(event.steps) }
+  if (event.type === "cot_step") return view("thought", "Reasoning step", String(event.thought ?? ""))
+  if (event.type === "reflexion") return view("note", "Reflection", String(event.reflection ?? ""))
+  if (event.type === "bayes_update") return view("note", "Posterior", `prior ${event.prior} → ${event.posterior}`)
+  if (event.type === "memory_retrieve") return view("note", "Retrieved", JSON.stringify(event.retrieved))
+  if (event.type === "q_learn") return view("note", "Q-learning", `actions ${JSON.stringify(event.actions)}`)
+  if (event.type === "replan") return view("note", "Replan", `blocked ${JSON.stringify(event.blocked)} → ${JSON.stringify(event.alternative)}`)
+  if (event.type === "htn") return view("note", "Decomposition", JSON.stringify(event.plan))
+  if (event.type === "hypothesis") return view("judge", "Hypothesis", `${event.text} · score ${event.score}`)
+  if (event.type === "verification") return view("judge", "Verification", `supported ${event.supported} · revised ${event.revised ?? "—"}`)
+  if (event.type === "self_consistency") return view("note", "Votes", JSON.stringify(event.votes))
+  if (event.type === "debate") return view("note", "Arbitration", `judge ${event.judge} · vote ${event.vote}`)
+  if (event.type === "plan") return view("note", "Plan", JSON.stringify(event.steps))
   return null
 }
 

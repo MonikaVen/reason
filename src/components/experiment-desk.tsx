@@ -7,17 +7,17 @@ import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { DATASET_CATALOG, HUGGINGFACE_MODELS, OPENAI_MODELS, PRESETS, TECHNIQUE_CATALOG, type TechniqueMeta } from "@/lib/engine/catalog"
-import type { EpisodeRow, SummaryRow, Tick } from "@/lib/engine/experiment"
-import { plotsSvg } from "@/lib/engine/plots"
+import type { EpisodeRow, StepView, SummaryRow, Tick } from "@/lib/engine/experiment"
+import { accuracyPoints, layoutAccuracyPlot, plotsSvg, type AccuracyPoint } from "@/lib/engine/plots"
+import { emptyTrace, finalizeTrace, type TraceDraft } from "@/lib/engine/trace"
 
-type Step = { id: number; kind: string; title: string; body: string }
 type Live = {
   index: number
   dataset: string
   technique: string
   taskId: string
   prompt: string
-  steps: Step[]
+  steps: StepView[]
   grade?: { correct: boolean | null; answer: string | null; reference: string; status: string }
 }
 type Skipped = { dataset: string; technique: string; reason: string }
@@ -33,13 +33,13 @@ type Availability = {
 }
 type Mark = "up" | "down"
 type RunEvent =
-  | { type: "started"; planned: number; skipped: Skipped[] }
-  | { type: "episode_started"; index: number; dataset: string; technique: string; taskId: string; prompt: string }
-  | { type: "step"; index: number; step: Step }
+  | { type: "started"; planned: number; skipped: Skipped[]; at?: string }
+  | { type: "episode_started"; index: number; dataset: string; technique: string; taskId: string; prompt: string; at?: string }
+  | { type: "step"; index: number; step: StepView }
   | { type: "tick"; ticks: Tick[] }
   | { type: "episode"; row: EpisodeRow }
   | { type: "summary"; rows: SummaryRow[] }
-  | { type: "done"; heldBack: number }
+  | { type: "done"; heldBack: number; at?: string }
   | { type: "error"; message: string }
 
 const defaultParams = Object.fromEntries(
@@ -92,6 +92,8 @@ export function ExperimentDesk() {
   const [openaiNote, setOpenaiNote] = useState<string | null>(null)
   const [episodes, setEpisodes] = useState<EpisodeRow[]>([])
   const [marks, setMarks] = useState<Record<number, Mark>>({})
+  const [comparisons, setComparisons] = useState<{ model: string; rows: SummaryRow[] }[]>([])
+  const [trace, setTrace] = useState<TraceDraft>({ model: "", startedAt: "", finishedAt: null, episodes: [] })
   const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle")
   const [planned, setPlanned] = useState(0)
   const [doneCount, setDoneCount] = useState(0)
@@ -103,6 +105,9 @@ export function ExperimentDesk() {
   const [error, setError] = useState<string | null>(null)
   const source = useRef<EventSource | null>(null)
   const runId = useRef<string | null>(null)
+  const summaryRef = useRef<SummaryRow[]>([])
+  const modelRef = useRef("")
+  const savedRun = useRef(false)
   const endRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -133,8 +138,24 @@ export function ExperimentDesk() {
   }, [live?.steps.length, live?.grade?.status])
 
   const running = phase === "running"
+  const chartRuns = phase === "running" && summary.length > 0 ? [...comparisons, { model: modelRef.current, rows: summary }] : comparisons
+  const points = useMemo(() => accuracyPoints(chartRuns), [chartRuns])
   const markedCorrect = episodes.filter((row) => marks[row.index] === "up").length
   const markedIncorrect = episodes.filter((row) => marks[row.index] === "down").length
+
+  function solverLabel() {
+    if (model === "openai") return OPENAI_MODELS.find((item) => item.id === openaiModel)?.label ?? openaiModel
+    if (model === "vllm") return available.servedModel ?? "Local vLLM"
+    return HUGGINGFACE_MODELS.find((item) => item.id === hfModel)?.label ?? hfModel
+  }
+
+  function commitComparison() {
+    if (savedRun.current || summaryRef.current.length === 0) return
+    savedRun.current = true
+    const rows = summaryRef.current
+    const modelName = modelRef.current
+    setComparisons((current) => [...current, { model: modelName, rows }])
+  }
 
   function markAnswer(index: number, value: Mark) {
     setMarks((current) => {
@@ -207,6 +228,10 @@ export function ExperimentDesk() {
     setPlanned(0)
     setEpisodes([])
     setMarks({})
+    savedRun.current = false
+    summaryRef.current = []
+    modelRef.current = solverLabel()
+    setTrace(emptyTrace(modelRef.current))
     setPhase("running")
     const response = await fetch("/api/experiments", {
       method: "POST",
@@ -236,14 +261,60 @@ export function ExperimentDesk() {
       if (event.type === "started") {
         setPlanned(event.planned)
         setSkipped(event.skipped)
+        if (event.at) setTrace((current) => ({ ...current, startedAt: event.at ?? current.startedAt }))
       } else if (event.type === "episode_started") {
         setLive({ ...event, steps: [] })
+        setTrace((current) => ({
+          ...current,
+          episodes: [
+            ...current.episodes.filter((episode) => episode.index !== event.index),
+            {
+              index: event.index,
+              dataset: event.dataset,
+              technique: event.technique,
+              taskId: event.taskId,
+              prompt: event.prompt,
+              startedAt: event.at ?? new Date().toISOString(),
+              finishedAt: null,
+              elapsedSeconds: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              answer: null,
+              correct: null,
+              status: null,
+              steps: [],
+            },
+          ],
+        }))
       } else if (event.type === "step") {
         setLive((current) => (current && current.index === event.index ? { ...current, steps: [...current.steps, event.step] } : current))
+        setTrace((current) => ({
+          ...current,
+          episodes: current.episodes.map((episode) =>
+            episode.index === event.index ? { ...episode, steps: [...episode.steps, event.step] } : episode,
+          ),
+        }))
       } else if (event.type === "tick") {
         setTicks(event.ticks)
       } else if (event.type === "episode") {
         setEpisodes((current) => [...current.filter((row) => row.index !== event.row.index), event.row])
+        setTrace((current) => ({
+          ...current,
+          episodes: current.episodes.map((episode) =>
+            episode.index === event.row.index
+              ? {
+                  ...episode,
+                  finishedAt: new Date().toISOString(),
+                  elapsedSeconds: event.row.elapsedSeconds,
+                  inputTokens: event.row.inputTokens,
+                  outputTokens: event.row.outputTokens,
+                  answer: event.row.answer,
+                  correct: event.row.correct,
+                  status: event.row.status,
+                }
+              : episode,
+          ),
+        }))
         setDoneCount((count) => count + 1)
         setLive((current) =>
           current && current.index === event.row.index
@@ -259,14 +330,19 @@ export function ExperimentDesk() {
             : current,
         )
       } else if (event.type === "summary") {
+        summaryRef.current = event.rows
         setSummary(event.rows)
       } else if (event.type === "done") {
         setHeldBack(event.heldBack)
+        setTrace((current) => ({ ...current, finishedAt: event.at ?? new Date().toISOString() }))
+        commitComparison()
         setPhase("done")
         source.current = null
         events.close()
       } else if (event.type === "error") {
         setError(event.message)
+        setTrace((current) => ({ ...current, finishedAt: current.finishedAt ?? new Date().toISOString() }))
+        commitComparison()
         setPhase("error")
         source.current = null
         events.close()
@@ -605,7 +681,7 @@ export function ExperimentDesk() {
           ) : null}
         </section>
 
-        <Plots summary={summary} ticks={ticks} />
+        <Plots summary={summary} ticks={ticks} points={points} trace={trace} onClearModels={() => setComparisons([])} />
       </div>
     </main>
   )
@@ -701,19 +777,32 @@ function AnswerThumbs({ mark, onMark }: { mark: Mark | null; onMark: (value: Mar
   )
 }
 
-function downloadPlots(summary: SummaryRow[], ticks: Tick[]) {
-  const blob = new Blob([plotsSvg(summary, ticks)], { type: "image/svg+xml" })
+function downloadFile(filename: string, contents: string, type: string) {
+  const blob = new Blob([contents], { type })
   const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = url
-  link.download = "reason-ctrl-plots.svg"
+  link.download = filename
   link.click()
   URL.revokeObjectURL(url)
 }
 
-function Plots({ summary, ticks }: { summary: SummaryRow[]; ticks: Tick[] }) {
+function Plots({
+  summary,
+  ticks,
+  points,
+  trace,
+  onClearModels,
+}: {
+  summary: SummaryRow[]
+  ticks: Tick[]
+  points: AccuracyPoint[]
+  trace: TraceDraft
+  onClearModels: () => void
+}) {
   const maxTokens = Math.max(1, ...ticks.map((tick) => tick.tokens))
   const flash = useMemo(() => summary.reduce((sum, row) => sum + row.episodes, 0), [summary])
+  const traceReady = trace.episodes.some((episode) => episode.steps.length > 0 || episode.finishedAt)
   return (
     <aside className="flex flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
       <div className="flex items-start justify-between gap-2">
@@ -721,9 +810,14 @@ function Plots({ summary, ticks }: { summary: SummaryRow[]; ticks: Tick[] }) {
           <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Plots</h2>
           <p className="text-xs text-muted-foreground">Bars ease to the new accuracy after each graded episode. Token totals move on every call.</p>
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={summary.length === 0 && ticks.length === 0} onClick={() => downloadPlots(summary, ticks)}>
-          Export SVG
-        </Button>
+        <div className="flex flex-col gap-1">
+          <Button type="button" variant="outline" size="sm" disabled={summary.length === 0 && ticks.length === 0 && points.length === 0} onClick={() => downloadFile("reason-ctrl-plots.svg", plotsSvg(summary, ticks, points), "image/svg+xml")}>
+            Export SVG
+          </Button>
+          <Button type="button" variant="outline" size="sm" disabled={!traceReady} onClick={() => downloadFile("reason-ctrl-trace.json", JSON.stringify(finalizeTrace(trace), null, 2), "application/json")}>
+            Export trace
+          </Button>
+        </div>
       </div>
       {summary.length === 0 && ticks.length === 0 ? (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">
@@ -761,7 +855,68 @@ function Plots({ summary, ticks }: { summary: SummaryRow[]; ticks: Tick[] }) {
           </p>
         ))}
       </Chart>
+      <ModelAccuracyChart points={points} onClear={onClearModels} />
     </aside>
+  )
+}
+
+function ModelAccuracyChart({ points, onClear }: { points: AccuracyPoint[]; onClear: () => void }) {
+  const plot = layoutAccuracyPlot(points)
+  return (
+    <div>
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium">Accuracy by model</h3>
+        {points.length > 0 ? (
+          <button type="button" className="text-xs text-muted-foreground underline" onClick={onClear}>
+            Clear models
+          </button>
+        ) : null}
+      </div>
+      <p className="mb-2 text-xs text-muted-foreground">Technique on the horizontal axis, accuracy on the vertical axis. Each model has its own color.</p>
+      {points.length === 0 ? (
+        <p className="rounded-md border border-dashed border-border px-3 py-6 text-sm text-muted-foreground">This chart fills in after the first graded episode. Later runs keep their color.</p>
+      ) : (
+        <svg viewBox={`0 0 ${plot.width} ${plot.height}`} className="w-full" role="img" aria-label="Accuracy by technique and model">
+          <line x1={plot.left} y1={plot.top} x2={plot.left} y2={plot.top + plot.plotH} stroke="#6b5a48" />
+          <line x1={plot.left} y1={plot.top + plot.plotH} x2={plot.left + plot.plotW} y2={plot.top + plot.plotH} stroke="#6b5a48" />
+          {[0, 0.5, 1].map((mark) => {
+            const y = plot.top + plot.plotH - mark * plot.plotH
+            return (
+              <g key={mark}>
+                <line x1={plot.left} y1={y} x2={plot.left + plot.plotW} y2={y} stroke="#e6dcc8" />
+                <text x={plot.left - 4} y={y + 3} textAnchor="end" fontSize="10" fill="#6b5a48">
+                  {mark * 100}%
+                </text>
+              </g>
+            )
+          })}
+          {plot.marks.map((mark) => (
+            <circle key={`${mark.model}-${mark.technique}`} cx={mark.x} cy={mark.y} r="6" fill={mark.color}>
+              <title>{`${mark.model} · ${mark.technique} · ${Math.round(mark.accuracy * 100)}%`}</title>
+            </circle>
+          ))}
+          {plot.techniques.map((technique, index) => {
+            const slot = plot.plotW / Math.max(1, plot.techniques.length)
+            const x = plot.left + slot * index + slot / 2
+            return (
+              <text key={technique} x={x} y={plot.top + plot.plotH + 16} textAnchor="middle" fontSize="10" fill="#1e3f5a">
+                {technique}
+              </text>
+            )
+          })}
+        </svg>
+      )}
+      {plot.legend.length > 0 ? (
+        <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+          {plot.legend.map((item) => (
+            <li key={item.model} className="flex items-center gap-1 text-xs">
+              <span className="inline-block size-2.5 rounded-full" style={{ background: item.color }} />
+              {item.model}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   )
 }
 
