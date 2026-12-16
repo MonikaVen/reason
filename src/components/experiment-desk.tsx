@@ -29,6 +29,7 @@ type Availability = {
   openai: boolean
   vllm: boolean
   servedModel: string | null
+  servedModels: string[]
   tokenSource: TokenSource
   openaiSource: TokenSource
 }
@@ -56,6 +57,11 @@ function readAvailability(models: Partial<Availability>): Availability {
     openai: Boolean(models.openai),
     vllm: Boolean(models.vllm),
     servedModel: models.servedModel ?? null,
+    servedModels: Array.isArray(models.servedModels)
+      ? models.servedModels.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : models.servedModel
+        ? [models.servedModel]
+        : [],
     tokenSource: models.tokenSource ?? "none",
     openaiSource: models.openaiSource ?? "none",
   }
@@ -86,7 +92,8 @@ export function ExperimentDesk() {
   const [model, setModel] = useState<Solver>("huggingface")
   const [hfModel, setHfModel] = useState("meta-llama/Llama-3.1-8B-Instruct")
   const [openaiModel, setOpenaiModel] = useState(OPENAI_MODELS[0].id)
-  const [available, setAvailable] = useState<Availability>({ huggingface: false, openai: false, vllm: false, servedModel: null, tokenSource: "none", openaiSource: "none" })
+  const [available, setAvailable] = useState<Availability>({ huggingface: false, openai: false, vllm: false, servedModel: null, servedModels: [], tokenSource: "none", openaiSource: "none" })
+  const [vllmModel, setVllmModel] = useState("")
   const [tokenDraft, setTokenDraft] = useState("")
   const [tokenNote, setTokenNote] = useState<string | null>(null)
   const [openaiDraft, setOpenaiDraft] = useState("")
@@ -152,6 +159,10 @@ export function ExperimentDesk() {
   }, [experimentId])
 
   const running = phase === "running"
+  useEffect(() => {
+    if (running) return
+    setVllmModel((current) => (available.servedModels.includes(current) ? current : (available.servedModels[0] ?? "")))
+  }, [available.servedModels, running])
   const activeRuns = experiments.find((item) => item.id === experimentId)?.runs ?? []
   const points = useMemo(() => {
     const saved = activeRuns.map((run) => ({ model: run.model, rows: run.summary }))
@@ -163,7 +174,7 @@ export function ExperimentDesk() {
 
   function solverLabel() {
     if (model === "openai") return OPENAI_MODELS.find((item) => item.id === openaiModel)?.label ?? openaiModel
-    if (model === "vllm") return available.servedModel ?? "Local vLLM"
+    if (model === "vllm") return vllmModel || available.servedModels[0] || "Local vLLM"
     return HUGGINGFACE_MODELS.find((item) => item.id === hfModel)?.label ?? hfModel
   }
 
@@ -310,6 +321,7 @@ export function ExperimentDesk() {
         model,
         huggingfaceModel: model === "huggingface" ? hfModel : undefined,
         openaiModel: model === "openai" ? openaiModel : undefined,
+        vllmModel: model === "vllm" ? vllmModel || available.servedModels[0] : undefined,
         budget: { maxLlmCalls: calls, maxIterations: calls },
       }),
     })
@@ -448,7 +460,7 @@ export function ExperimentDesk() {
 
       <p className="rounded-md border border-[#e2c7a4] bg-[#f8ecdc] px-3 py-2 text-sm text-[#5c4030]">
         {model === "vllm"
-          ? `Local vLLM is serving ${available.servedModel ?? "the current model"}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`
+          ? `Local vLLM model ${vllmModel || available.servedModels[0] || "not detected"}. The desk reads the models the server is serving. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`
           : model === "openai"
             ? `OpenAI model ${openaiModel}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`
             : `Hugging Face model ${hfModel}. Scores are that model’s answers on the bundled tasks. The grading reference is withheld from the solver and shown here only after the episode.`}
@@ -641,11 +653,30 @@ export function ExperimentDesk() {
                   Local vLLM
                   <span className="block text-xs text-muted-foreground">
                     {available.vllm
-                      ? available.servedModel
+                      ? available.servedModels.length === 1
+                        ? "One model detected on this machine."
+                        : `${available.servedModels.length} models detected on this machine.`
                       : "Not running. List models in models.txt, then npm run startup. They load one at a time on this machine."}
                   </span>
                 </span>
               </label>
+              {model === "vllm" && available.servedModels.length > 0 ? (
+                <label className="ml-6 text-xs">
+                  Served model
+                  <select
+                    className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1"
+                    disabled={running}
+                    value={vllmModel || available.servedModels[0]}
+                    onChange={(event) => setVllmModel(event.target.value)}
+                  >
+                    {available.servedModels.map((id) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
             </div>
           </div>
           <div className="flex gap-2">

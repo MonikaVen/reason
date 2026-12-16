@@ -144,11 +144,15 @@ export class VllmModel implements LanguageModel {
     private readonly baseUrl: string,
     private readonly model: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly apiKey = "",
   ) {}
   async generate(messages: { role: string; content: string }[], options: GenerateOptions): Promise<ModelResponse> {
+    const headers: Record<string, string> = { "content-type": "application/json" }
+    const key = this.apiKey.trim()
+    if (key) headers.authorization = `Bearer ${key}`
     const response = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify({
         model: this.model,
         messages,

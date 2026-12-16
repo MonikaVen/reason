@@ -4,6 +4,7 @@ import { DEFAULT_BUDGET, type Budget } from "../engine/core"
 import { DATASET_CATALOG, OPENAI_MODELS, TECHNIQUE_CATALOG } from "../engine/catalog"
 import { HuggingFaceModel, OpenAIModel, VllmModel, isHuggingFaceModelId, isOpenAIModelId } from "../engine/demo-model"
 import { runExperiment, type ExperimentConfig, type RunEvent, type TechniqueSelection } from "../engine/experiment"
+import { discoverVllmModels, isServedModelId } from "./vllm"
 
 export type PublicRunEvent = RunEvent
 
@@ -45,20 +46,15 @@ export type RunRequest = {
   model: "huggingface" | "openai" | "vllm"
   huggingfaceModel?: string
   openaiModel?: string
+  vllmModel?: string
 }
 
 export const LOCAL_VLLM_URL = "http://127.0.0.1:8000/v1"
 
-export async function localVllmStatus(): Promise<{ up: boolean; model: string | null }> {
-  try {
-    const response = await fetch(`${LOCAL_VLLM_URL}/models`, { signal: AbortSignal.timeout(800) })
-    if (!response.ok) return { up: false, model: null }
-    const body = (await response.json()) as { data?: { id?: string }[] }
-    const model = body.data?.find((item) => typeof item.id === "string" && item.id.length > 0)?.id ?? null
-    return { up: model !== null, model }
-  } catch {
-    return { up: false, model: null }
-  }
+export async function localVllmStatus() {
+  await connection()
+  const models = await discoverVllmModels()
+  return { up: models.length > 0, model: models[0]?.id ?? null, models: models.map((item) => item.id) }
 }
 
 export function parseRunRequest(body: unknown): RunRequest {
@@ -106,12 +102,16 @@ export function parseRunRequest(body: unknown): RunRequest {
   const model = record.model
   const huggingfaceModel = typeof record.huggingfaceModel === "string" ? record.huggingfaceModel.trim() : ""
   const openaiModel = typeof record.openaiModel === "string" ? record.openaiModel.trim() : ""
+  const vllmModel = typeof record.vllmModel === "string" ? record.vllmModel.trim() : ""
   const openaiIds = new Set(OPENAI_MODELS.map((item) => item.id))
   if (model === "huggingface" && !isHuggingFaceModelId(huggingfaceModel)) {
     throw new Error("Choose a Hugging Face model id such as Qwen/Qwen2.5-7B-Instruct.")
   }
   if (model === "openai" && (!isOpenAIModelId(openaiModel) || !openaiIds.has(openaiModel))) {
     throw new Error("Choose an OpenAI model such as gpt-6-luna.")
+  }
+  if (model === "vllm" && vllmModel && !isServedModelId(vllmModel)) {
+    throw new Error("Choose a model the vLLM server is serving.")
   }
   const seed = clamp(Number(record.seed ?? 7), 1, 99999)
   const budgetInput = record.budget && typeof record.budget === "object" ? (record.budget as Record<string, unknown>) : {}
@@ -132,6 +132,7 @@ export function parseRunRequest(body: unknown): RunRequest {
     model,
     huggingfaceModel: model === "huggingface" ? huggingfaceModel : undefined,
     openaiModel: model === "openai" ? openaiModel : undefined,
+    vllmModel: model === "vllm" && vllmModel ? vllmModel : undefined,
   }
 }
 
@@ -168,9 +169,17 @@ export async function startRun(request: RunRequest, owner: string) {
   await connection()
   const huggingFaceToken = viewerTokens.get(owner) || process.env.HF_TOKEN || ""
   const openAIToken = openaiTokens.get(owner) || process.env.OPENAI_API_KEY || ""
-  const servedModel = request.model === "vllm" ? (await localVllmStatus()).model : null
-  if (request.model === "vllm" && !servedModel) {
+  const served = request.model === "vllm" ? await discoverVllmModels() : []
+  const servedModel = request.vllmModel
+    ? served.find((item) => item.id === request.vllmModel)
+    : served.length === 1
+      ? served[0]
+      : undefined
+  if (request.model === "vllm" && served.length === 0) {
     throw new Error("Local vLLM is not running. Select models in models.txt and run npm run startup.")
+  }
+  if (request.model === "vllm" && !servedModel) {
+    throw new Error("Choose one of the models vLLM is serving.")
   }
   if (request.model === "huggingface" && !huggingFaceToken) {
     throw new Error("Hugging Face is not configured. Save a token under API key, or set HF_TOKEN for the app.")
@@ -216,7 +225,7 @@ export async function startRun(request: RunRequest, owner: string) {
     try {
       const languageModel =
         request.model === "vllm"
-          ? new VllmModel(LOCAL_VLLM_URL, servedModel!)
+          ? new VllmModel(servedModel!.baseUrl, servedModel!.id, fetch, process.env.VLLM_API_KEY)
           : request.model === "openai"
             ? new OpenAIModel(request.openaiModel!, openAIToken)
             : new HuggingFaceModel(request.huggingfaceModel!, huggingFaceToken)

@@ -22,7 +22,7 @@ The desk can call one of three solvers for a run:
 
 - Hugging Face, through `https://router.huggingface.co/v1/chat/completions`, using a token saved in the desk or `HF_TOKEN` for the app.
 - OpenAI, through `https://api.openai.com/v1/chat/completions`, using a key saved in the desk or `OPENAI_API_KEY` for the app. The listed models are GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol, and GPT-6.3 Astra.
-- Local vLLM on `127.0.0.1:8000`, one model at a time.
+- Local vLLM. The desk asks `GET /v1/models` on `127.0.0.1` ports 8000–8003, or on the loopback base in `VLLM_BASE_URL`, and lists every model id that server is serving. A run uses the id you pick, and the server checks that id is still being served.
 
 The browser never sends a model URL or a key inside the run configuration. A key saved in the desk stays in server memory until restart and is not shown again.
 

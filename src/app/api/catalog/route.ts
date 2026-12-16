@@ -20,6 +20,7 @@ export async function GET(request: Request) {
         openaiSource: openai.source,
         vllm: vllm.up,
         servedModel: vllm.model,
+        servedModels: vllm.models,
       },
     },
     { headers: { "cache-control": "private, no-store" } },

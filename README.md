@@ -32,7 +32,7 @@ Each comparison belongs to an experiment id. **New experiment** starts a fresh i
 
 **Export plots** downloads a matplotlib PNG: technique on the vertical axis, accuracy on the horizontal axis, one color per model. The caption names the experiment, the datasets, the datapoint counts, and the techniques.
 
-`npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. When a model is ready, choose **Local vLLM** and run a comparison. Press Enter in the startup terminal to unload it and load the next model.
+`npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. The desk also checks ports 8001–8003. Choose **Local vLLM** and the served-model list fills from whatever those servers report. Press Enter in the startup terminal to unload the current model and load the next one.
 
 ```bash
 npm run startup -- Qwen/Qwen2.5-7B-Instruct Qwen/Qwen2.5-1.5B-Instruct
@@ -80,7 +80,7 @@ uv run reason-ctrl run --config configs/vllm.yaml --out results/vllm-01
 uv run reason-ctrl plot results/vllm-01
 ```
 
-If the server uses an API key, set `VLLM_API_KEY` in the environment. The example configs use different models for convenience, not a fair backend comparison. Use the same model/checkpoint, quantization, template and settings for backend comparisons. For a clean direct-answer baseline use a non-thinking model or disable native thinking consistently if supported. The library logs returned content, not private internal reasoning.
+If the server uses an API key, set `VLLM_API_KEY` in the environment. A model entry with `model: auto`, or with `model` omitted, runs every id that server returns from `GET /v1/models`. The example configs use different models for convenience, not a fair backend comparison. Use the same model/checkpoint, quantization, template and settings for backend comparisons. For a clean direct-answer baseline use a non-thinking model or disable native thinking consistently if supported. The library logs returned content, not private internal reasoning.
 
 ### Dataset importers
 

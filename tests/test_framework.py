@@ -5,7 +5,8 @@ from reason_ctrl import *
 from reason_ctrl.datasets import GSM8KAdapter, Math500Adapter, ProofWriterAdapter
 from reason_ctrl.evaluation import evaluate
 from reason_ctrl.reasoning.base import extract_answer
-from reason_ctrl.experiment import run_experiment
+from reason_ctrl.experiment import resolve_vllm_models, run_experiment
+from reason_ctrl.models import list_served_models
 
 TASK=ReasoningTask('t','custom','What is 2+2?','numeric')
 
@@ -159,3 +160,14 @@ def test_http_adapter(backend):
         return httpx.Response(200,json={'choices':[{'message':{'content':'4'},'finish_reason':'stop'}],'usage':{'prompt_tokens':11,'completion_tokens':3}})
     m=backend('test',transport=httpx.MockTransport(respond)); r=asyncio.run(m.generate([{'role':'user','content':'question'}],max_tokens=20,temperature=0,seed=1,json_mode=True))
     assert r.text=='4' and r.input_tokens==11 and r.output_tokens==3
+
+def test_vllm_lists_served_models():
+    def respond(req):
+        assert req.url.path=='/v1/models'
+        return httpx.Response(200,json={'data':[{'id':'Qwen/Qwen2.5-7B-Instruct'},{'id':'Qwen/Qwen2.5-7B-Instruct'},{'id':' '},{'id':'meta-llama/Llama-3.1-8B-Instruct'}]})
+    ids=list_served_models('http://127.0.0.1:8000/v1',transport=httpx.MockTransport(respond))
+    assert ids==['Qwen/Qwen2.5-7B-Instruct','meta-llama/Llama-3.1-8B-Instruct']
+    resolved=resolve_vllm_models([{'backend':'vllm','base_url':'http://127.0.0.1:8000/v1'}],list_models=lambda base: ids)
+    assert [item['model'] for item in resolved]==ids
+    kept=resolve_vllm_models([{'backend':'vllm','model':'Qwen/Qwen2.5-7B-Instruct','name':'qwen'}],list_models=lambda base: (_ for _ in ()).throw(AssertionError('named model should not be listed')))
+    assert kept[0]['name']=='qwen'

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from .core import ExecutionBudget
 from .executor import ReasoningExecutor
 from .datasets import default_dataset_registry
-from .models import OllamaAdapter, VLLMAdapter
+from .models import OllamaAdapter, VLLMAdapter, list_served_models
 from .evaluation import evaluate
 
 
@@ -14,9 +14,28 @@ def model_from_config(cfg):
     opts=dict(cfg); backend=opts.pop('backend'); opts.pop('name',None)
     return {'ollama':OllamaAdapter,'vllm':VLLMAdapter}[backend](**opts)
 
+def resolve_vllm_models(models, list_models=list_served_models):
+    """Replace a vLLM entry whose model is omitted or 'auto' with every id the server is serving."""
+    resolved=[]
+    for cfg in models:
+        model=str(cfg.get('model') or 'auto').strip() or 'auto'
+        if cfg.get('backend')!='vllm' or model!='auto':
+            resolved.append(dict(cfg)); continue
+        base=cfg.get('base_url','http://127.0.0.1:8000/v1')
+        try: ids=list_models(base)
+        except Exception as error:
+            raise ValueError(f'Could not list models from vLLM at {base}') from error
+        if not ids: raise ValueError(f'vLLM at {base} is not serving any models')
+        for model_id in ids:
+            item=dict(cfg); item['model']=model_id
+            item['name']=cfg.get('name') if len(ids)==1 and cfg.get('name') else model_id
+            resolved.append(item)
+    return resolved
+
 def write_json(path,obj): Path(path).write_text(json.dumps(obj,indent=2,ensure_ascii=False),encoding='utf-8')
 
 async def run_experiment(config,out_dir,model_factory=model_from_config,dataset_registry=None):
+    config={**config,'models':resolve_vllm_models(config['models'])}
     out=Path(out_dir); out.mkdir(parents=True,exist_ok=True)
     if (out/'episodes.jsonl').exists(): raise FileExistsError('Choose a new output directory to avoid mixing experiments')
     registry=dataset_registry or default_dataset_registry(); executor=ReasoningExecutor()

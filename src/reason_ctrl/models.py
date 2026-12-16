@@ -17,6 +17,21 @@ class OllamaAdapter:
             res.raise_for_status(); d = res.json()
         return ModelResponse(d['message']['content'], d.get('prompt_eval_count'), d.get('eval_count'), d.get('done_reason'))
 
+def list_served_models(base_url="http://127.0.0.1:8000/v1", *, api_key_env="VLLM_API_KEY", transport=None, timeout=2.0):
+    """Model ids currently returned by a vLLM OpenAI server."""
+    key = os.getenv(api_key_env)
+    headers = {'Authorization': f'Bearer {key}'} if key else {}
+    with httpx.Client(timeout=timeout, transport=transport, headers=headers) as client:
+        response = client.get(base_url.rstrip('/') + '/models')
+        response.raise_for_status()
+        data = response.json().get('data') or []
+    ids = []
+    for item in data:
+        model_id = item.get('id') if isinstance(item, dict) else None
+        if isinstance(model_id, str) and model_id.strip() and '://' not in model_id and model_id not in ids:
+            ids.append(model_id.strip())
+    return ids
+
 class VLLMAdapter:
     def __init__(self, model, base_url="http://localhost:8000/v1", *, api_key_env="VLLM_API_KEY", transport=None):
         self.model, self.base_url, self.transport = model, base_url.rstrip('/'), transport
