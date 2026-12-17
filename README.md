@@ -32,6 +32,8 @@ Each comparison belongs to an experiment id. **New experiment** starts a fresh i
 
 **Export plots** downloads a matplotlib PNG: technique on the vertical axis, accuracy on the horizontal axis, one color per model. The caption names the experiment, the datasets, the datapoint counts, and the techniques.
 
+The trainer learns a technique for each dataset from the graded episodes in the current experiment. Its reward is accuracy minus a token weight, so a cheaper correct answer outranks an expensive one. It does not call a model.
+
 `npm run startup` starts the desk if it is not already up, then serves the models selected in `models.txt` with vLLM. One model is loaded at a time on `127.0.0.1:8000`. The desk also checks ports 8001–8003. Choose **Local vLLM** and the served-model list fills from whatever those servers report. Press Enter in the startup terminal to unload the current model and load the next one.
 
 ```bash

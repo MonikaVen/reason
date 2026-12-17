@@ -11,6 +11,7 @@ import type { EpisodeRow, StepView, SummaryRow, Tick } from "@/lib/engine/experi
 import { accuracyPoints, layoutAccuracyPlot, type AccuracyPoint } from "@/lib/engine/plots"
 import { appendExperimentRun, experimentDocument, newExperimentId, type ExperimentRecord } from "@/lib/engine/experiment-log"
 import { emptyTrace, type TraceDraft } from "@/lib/engine/trace"
+import { trainPolicy, type TrainerResult, type TrainRow } from "@/lib/engine/trainer"
 
 type Live = {
   index: number
@@ -88,6 +89,7 @@ export function ExperimentDesk() {
   const [limit, setLimit] = useState(4)
   const [seed, setSeed] = useState(7)
   const [calls, setCalls] = useState(16)
+  const [tokenWeight, setTokenWeight] = useState(0.5)
   const [curriculum, setCurriculum] = useState(false)
   const [model, setModel] = useState<Solver>("huggingface")
   const [hfModel, setHfModel] = useState("meta-llama/Llama-3.1-8B-Instruct")
@@ -169,6 +171,8 @@ export function ExperimentDesk() {
     const liveRun = phase === "running" && summary.length > 0 ? [{ model: modelRef.current, rows: summary }] : []
     return accuracyPoints([...saved, ...liveRun])
   }, [activeRuns, phase, summary])
+  const trainRows = gradedTrainRows(activeRuns, trace, phase)
+  const trained = trainPolicy(trainRows, { lambda: tokenWeight, seed })
   const markedCorrect = episodes.filter((row) => marks[row.index] === "up").length
   const markedIncorrect = episodes.filter((row) => marks[row.index] === "down").length
 
@@ -818,19 +822,22 @@ export function ExperimentDesk() {
           ) : null}
         </section>
 
-        <Plots
-          summary={summary}
-          ticks={ticks}
-          points={points}
-          experimentId={experimentId}
-          traceReady={activeRuns.some((run) => run.trace.episodes.length > 0) || trace.episodes.length > 0}
-          onExportTrace={() => {
-            const saved = experiments.find((item) => item.id === experimentId)?.runs ?? []
-            const runs = phase === "running" && trace.episodes.length > 0 ? [...saved, { model: modelRef.current || trace.model, summary, trace }] : saved
-            downloadFile(`reason-ctrl-${experimentId || "experiment"}.json`, JSON.stringify(experimentDocument({ id: experimentId, runs }), null, 2), "application/json")
-          }}
-          onClearModels={() => setExperiments((current) => current.map((item) => (item.id === experimentId ? { ...item, runs: [] } : item)))}
-        />
+        <div className="flex flex-col gap-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto">
+          <Plots
+            summary={summary}
+            ticks={ticks}
+            points={points}
+            experimentId={experimentId}
+            traceReady={activeRuns.some((run) => run.trace.episodes.length > 0) || trace.episodes.length > 0}
+            onExportTrace={() => {
+              const saved = experiments.find((item) => item.id === experimentId)?.runs ?? []
+              const runs = phase === "running" && trace.episodes.length > 0 ? [...saved, { model: modelRef.current || trace.model, summary, trace }] : saved
+              downloadFile(`reason-ctrl-${experimentId || "experiment"}.json`, JSON.stringify(experimentDocument({ id: experimentId, runs }), null, 2), "application/json")
+            }}
+            onClearModels={() => setExperiments((current) => current.map((item) => (item.id === experimentId ? { ...item, runs: [] } : item)))}
+          />
+          <PolicyTrainer tokenWeight={tokenWeight} onTokenWeight={setTokenWeight} result={trained} disabled={running} />
+        </div>
       </div>
     </main>
   )
@@ -1003,6 +1010,87 @@ async function downloadPlots(summary: SummaryRow[], ticks: Tick[], points: Accur
   URL.revokeObjectURL(url)
 }
 
+function gradedTrainRows(runs: { trace: TraceDraft }[], live: TraceDraft, phase: string): TrainRow[] {
+  const traces = runs.map((run) => run.trace)
+  if (phase === "running") traces.push(live)
+  const rows: TrainRow[] = []
+  for (const item of traces) {
+    for (const episode of item.episodes) {
+      if (typeof episode.correct !== "boolean") continue
+      rows.push({
+        dataset: episode.dataset,
+        technique: episode.technique,
+        taskId: episode.taskId || String(episode.index),
+        correct: episode.correct,
+        tokens: Math.max(0, episode.inputTokens + episode.outputTokens),
+      })
+    }
+  }
+  return rows
+}
+
+function PolicyTrainer({
+  tokenWeight,
+  onTokenWeight,
+  result,
+  disabled,
+}: {
+  tokenWeight: number
+  onTokenWeight: (value: number) => void
+  result: TrainerResult
+  disabled: boolean
+}) {
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+      <div>
+        <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Trainer</h2>
+        <p className="text-xs text-muted-foreground">
+          Q-learning picks a technique per dataset. A correct answer scores 1. Tokens pull that score down by the weight below.
+        </p>
+      </div>
+      <label className="text-sm">
+        Token weight {tokenWeight.toFixed(1)}
+        <Slider
+          min={0}
+          max={20}
+          value={[Math.round(tokenWeight * 10)]}
+          disabled={disabled}
+          onValueChange={(value) => onTokenWeight(sliderValue(value, 5) / 10)}
+        />
+      </label>
+      <p className="text-xs text-muted-foreground">{result.note}</p>
+      {result.choices.length === 0 ? null : (
+        <>
+          <ul className="space-y-1 text-xs">
+            <ScoreLine label="Learned" score={result.learned} />
+            <ScoreLine label="Accuracy first" score={result.accuracyFirst} />
+            <ScoreLine label="Fewer tokens" score={result.tokensFirst} />
+          </ul>
+          <ul className="space-y-2">
+            {result.choices.map((choice) => (
+              <li key={choice.dataset} className="rounded-md bg-[#f8ecdc] px-3 py-2 text-sm">
+                <p className="font-medium">{choice.dataset}</p>
+                <p>{choice.technique}</p>
+                <p className="text-xs text-muted-foreground">
+                  {Math.round(choice.accuracy * 100)}% on {choice.episodes} training episodes, {Math.round(choice.meanTokens)} tokens
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}
+
+function ScoreLine({ label, score }: { label: string; score: TrainerResult["learned"] }) {
+  return (
+    <li>
+      <span className="text-foreground">{label}</span> {Math.round(score.accuracy * 100)}% · {Math.round(score.meanTokens)} tokens · reward {score.meanReward.toFixed(2)}
+    </li>
+  )
+}
+
 function downloadFile(filename: string, contents: string, type: string) {
   const blob = new Blob([contents], { type })
   const url = URL.createObjectURL(blob)
@@ -1035,7 +1123,7 @@ function Plots({
   const [exportNote, setExportNote] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   return (
-    <aside className="flex flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]">
+    <aside className="flex flex-col gap-4 rounded-lg border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
           <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Plots</h2>

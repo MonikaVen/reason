@@ -48,6 +48,12 @@ Grading uses the reference that was withheld from the solver. A blank answer is 
 
 Accuracy for a technique is the number of automatically correct episodes divided by the number of graded episodes. Ungraded is not the same as incorrect: a missing world can be left ungraded. The accuracy chart treats each model in the experiment as its own color.
 
+## Policy trainer
+
+The trainer is one-step Q-learning on graded episodes already in the experiment. The action is the technique. It does not call a model.
+
+The reward for an episode is 1 when the answer is correct and 0 when it is not, minus the token weight times the episode’s tokens divided by the median token count in the training rows. At weight 0 the policy follows accuracy and breaks ties toward fewer tokens. A higher weight can prefer a cheap miss over an expensive hit. When at least five tasks are present, one fifth are held out of the updates and the reported scores use only those tasks.
+
 ## Experiment id and logs
 
 **New experiment** starts an id of the form `exp-` plus eight characters. Later runs under that id add their model to the same accuracy chart. Switching ids shows that experiment’s last trace and clears a new one.
